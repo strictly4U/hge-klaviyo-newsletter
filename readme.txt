@@ -120,7 +120,7 @@ Klaviyo privacy notice: https://www.klaviyo.com/legal/privacy-notice
 * **Extensions**: features that need a separate license (retry, dispatch log, reusable Klaviyo templates, per-post overrides, exclude-unsubscribed, multi-tag rules, Web Feed auto-dispatch) are no longer part of this plugin. New hooks let an extension add them; settings saved by an extension are kept when it is not active.
 * **Fix**: a newsletter could be sent twice when the Klaviyo send call timed out after Klaviyo had accepted it — the campaign id is now stored as soon as the campaign exists.
 * **Fix**: the UTM and "Disable background jobs" settings were not saved from the Settings form.
-* **Performance**: the Settings page no longer waits for Klaviyo — when the cache is empty it shows the last loaded lists/segments while they refresh in the background; "Reload from Klaviyo" refreshes in the background too.
+* **Performance**: the Klaviyo template list is refreshed at most once a day (or on demand). The Settings page no longer waits for Klaviyo — when the cache is empty it shows the last loaded lists/segments while they refresh in the background; "Reload from Klaviyo" refreshes in the background too.
 * Added the "External services" section to this readme.
 
 = 3.0.16 =

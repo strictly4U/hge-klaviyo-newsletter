@@ -21,11 +21,11 @@ if ( ! defined( 'HGE_KLAVIYO_NL_API_CACHE_TTL' ) ) {
     define( 'HGE_KLAVIYO_NL_API_CACHE_TTL', 30 * MINUTE_IN_SECONDS );
 }
 if ( ! defined( 'HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL' ) ) {
-    // Templates rarely change once configured — keep them cached for an hour
-    // so the Settings tab renders fast even after the lists/segments cache
-    // expires. Up to ~3 seconds saved on each cold render (templates pagination
-    // is the heaviest fetch — 56 templates / 10-per-page = 6 round-trips).
-    define( 'HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL', HOUR_IN_SECONDS );
+    // Templates rarely change and Klaviyo's templates endpoint is slow (~9 s per
+    // page of 10). Since 3.0.17 they are refreshed at most once a day: when the
+    // plugin page is opened and the stored list is older than this TTL, or on
+    // demand with "Reload from Klaviyo". The admin always reads the stored copy.
+    define( 'HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL', DAY_IN_SECONDS );
 }
 if ( ! defined( 'HGE_KLAVIYO_NL_API_TEMPLATES_PATH' ) ) {
     // Sparse fieldset (since 3.0.17): only name + editor_type. Without it Klaviyo
@@ -45,6 +45,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_api_cache_set' ) ) {
     function hge_klaviyo_nl_api_cache_set( $cache_key, $items, $ttl ) {
         set_transient( $cache_key, $items, $ttl );
         update_option( $cache_key . '_last', $items, false );
+        update_option( $cache_key . '_last_at', time(), false ); // shown as "updated at"
     }
 }
 
@@ -427,7 +428,9 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_spec' ) ) {
                     'cache_key' => 'hge_klaviyo_nl_api_segments',
                     'ttl'       => HGE_KLAVIYO_NL_API_CACHE_TTL,
                     'kind'      => 'audience',
-                    'next'      => 'templates',
+                    // Templates are only used by extensions (since 3.0.17) — fetched only
+                    // when one asks for them, and only once their 24h cache has expired.
+                    'next'      => ( apply_filters( 'hge_klaviyo_nl_warmup_templates', false ) && false === get_transient( 'hge_klaviyo_nl_api_templates' ) ) ? 'templates' : '',
                 );
             case 'templates':
                 return array(

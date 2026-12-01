@@ -68,6 +68,7 @@ delete_transient( 'hge_klaviyo_nl_admin_active' );
 foreach ( array( 'hge_klaviyo_nl_api_lists', 'hge_klaviyo_nl_api_segments', 'hge_klaviyo_nl_api_templates' ) as $hge_klaviyo_nl_api_key ) {
     delete_transient( $hge_klaviyo_nl_api_key );
     delete_option( $hge_klaviyo_nl_api_key . '_last' );
+    delete_option( $hge_klaviyo_nl_api_key . '_last_at' );
 }
 
 // 3. Action Scheduler queue (best-effort — AS may not be loaded during uninstall)

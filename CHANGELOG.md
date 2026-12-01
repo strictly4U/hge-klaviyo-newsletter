@@ -15,6 +15,7 @@ WordPress.org-ready release (guideline 5: no license-locked code in the free plu
 ### Changed
 - No plan limits: up to 50 rules (`HGE_KLAVIYO_NL_MAX_RULES`), included + excluded lists/segments per rule up to Klaviyo's 15, segments shown in every rule, no tier minimum interval (the setting is the only gate).
 - Settings keys and rule keys that are not part of the defaults are preserved on save (an extension's configuration survives its deactivation); a stored comma-separated tag slug is kept when sent back unchanged.
+- Klaviyo templates are refreshed at most once a day: 24h cache (`HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL`), the admin always reads the stored copy, the 22-min renewal chain skips templates until that cache expires, "Reload from Klaviyo" refreshes them on demand; the time of the last successful update is stored in `hge_klaviyo_nl_api_templates_last_at`. No cron.
 - The settings page no longer loads Klaviyo templates; the warmup chain fetches templates only when `hge_klaviyo_nl_warmup_templates` returns true, with a 25 s timeout and 2 pages per queue action (Klaviyo's templates endpoint takes ~9 s per page; lists/segments ~250 ms — measured on dev1).
 
 ### Added (extension points)

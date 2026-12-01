@@ -222,6 +222,21 @@ if ( ! function_exists( 'hge_klaviyo_handle_reset_cooldown' ) ) {
 
 add_action( 'admin_notices', 'hge_klaviyo_admin_notices' );
 
+// Compatibility notice (since 3.0.17): the companion extension must be 1.3.0+
+// to work with the 3.0.17 extension points.
+add_action( 'admin_notices', static function () {
+    if ( ! current_user_can( 'activate_plugins' ) || ! defined( 'HGE_KLAVIYO_PRO_VERSION' ) || version_compare( HGE_KLAVIYO_PRO_VERSION, '1.3.0', '>=' ) ) {
+        return;
+    }
+    echo '<div class="notice notice-error"><p>' . esc_html(
+        sprintf(
+            /* translators: %s: installed version of the extension plugin */
+            __( 'HgE Automated Post Campaigns for Klaviyo: the installed extension (version %s) is not compatible with this version. Update the extension to 1.3.0 or later.', 'hge-automated-post-campaigns-for-klaviyo' ),
+            HGE_KLAVIYO_PRO_VERSION
+        )
+    ) . '</p></div>';
+} );
+
 if ( ! function_exists( 'hge_klaviyo_admin_notices' ) ) {
     function hge_klaviyo_admin_notices() {
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display flag from a redirect after a nonced admin-post action; no DB write or auth side effect from reading this.
