@@ -54,7 +54,7 @@ if ( ! class_exists( 'HgE_Klaviyo_Logger' ) ) {
         /**
          * Strip secrets from a context array before it lands in the log.
          * The plugin handles a Klaviyo Private API key, a feed token, and
-         * (Pro) license keys + webhook HMAC secret — none of those should
+         * (extension) license keys + webhook HMAC secret — none of those should
          * ever appear in the log files customers paste into support.
          */
         private static function sanitize_context( array $context ) {

@@ -62,7 +62,7 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
             return;
         }
 
-        // Find the matching rule (by priority order, OR semantics for Pro multi-tag)
+        // Find the matching rule (by priority order; extensions may refine via hge_klaviyo_nl_matching_rule)
         if ( ! function_exists( 'hge_klaviyo_nl_get_matching_rule' ) ) {
             return;
         }
@@ -77,72 +77,21 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
         $hook = HGE_KLAVIYO_NL_HOOK;
         $args = array( (int) $post->ID, (string) $rule['tag_slug'] );
 
-        // Tier-cap enforcement (since 3.0.14 / FcRapid1923-omh).
-        // The customer's min_interval_hours setting is fully editable on every
-        // tier, but Free + Core have a hard tier floor applied at dispatch time:
-        //   - Free = 30 days between newsletters per rule
-        //   - Core = 6 days
-        //   - Pro  = no floor (customer setting governs, can be 0)
-        // When the floor isn't met, FREE+CORE plans SUPPRESS the dispatch
-        // entirely — the post is dropped (no deferred send). Pro keeps the
-        // existing static_time deferral. Re-evaluated here so a license
-        // downgrade (Pro -> Free at license expiry) takes effect immediately.
-        $cooldown_plan = function_exists( 'hge_klaviyo_nl_compute_send_time_for_slug' )
-            ? hge_klaviyo_nl_compute_send_time_for_slug( $rule['tag_slug'] )
-            : array( 'mode' => 'immediate', 'time' => time() );
+        /**
+         * Deferred dispatch (since 3.0.17). By default the cooldown is honoured by
+         * passing Klaviyo a `static` send strategy and enqueueing the dispatch right
+         * away. An extension that needs the dispatch itself to run at the cooldown
+         * time (e.g. content resolved at send time) returns true here; the dispatch
+         * is then scheduled in Action Scheduler at the next allowed time instead.
+         *
+         * @since 3.0.17
+         * @param bool    $defer Default false.
+         * @param array   $rule  The matched rule.
+         * @param WP_Post $post  The post being dispatched.
+         */
+        $defer = (bool) apply_filters( 'hge_klaviyo_nl_defer_dispatch', false, $rule, $post );
 
-        if ( 'immediate' !== $cooldown_plan['mode'] ) {
-            $active_plan = function_exists( 'hge_klaviyo_active_plan' )
-                ? hge_klaviyo_active_plan()
-                : 'free';
-            if ( in_array( $active_plan, array( 'free', 'core' ), true ) ) {
-                $last_send       = function_exists( 'hge_klaviyo_nl_get_last_send_for_slug' )
-                    ? (int) hge_klaviyo_nl_get_last_send_for_slug( $rule['tag_slug'] )
-                    : 0;
-                $floor_hours     = function_exists( 'hge_klaviyo_nl_tier_min_interval_hours' )
-                    ? (int) hge_klaviyo_nl_tier_min_interval_hours( $active_plan )
-                    : 0;
-                $next_allowed_at = (int) $cooldown_plan['time'];
-
-                if ( class_exists( 'HgE_Klaviyo_Logger' ) ) {
-                    HgE_Klaviyo_Logger::warning( 'Dispatch suppressed by tier cap', array(
-                        'post_id'          => (int) $post->ID,
-                        'plan'             => $active_plan,
-                        'rule_tag_slug'    => (string) $rule['tag_slug'],
-                        'last_send_at'     => $last_send ? gmdate( DATE_ATOM, $last_send ) : null,
-                        'next_allowed_at'  => gmdate( DATE_ATOM, $next_allowed_at ),
-                        'tier_floor_hours' => $floor_hours,
-                    ) );
-                }
-
-                update_post_meta( (int) $post->ID, HGE_KLAVIYO_NL_META_ERROR, sprintf(
-                    /* translators: 1: plan key (free|core), 2: tier floor in hours, 3: ISO datetime of the next allowed dispatch */
-                    'tier_cooldown: %1$s plan caps to 1 newsletter per %2$d hours; next allowed at %3$s',
-                    $active_plan,
-                    $floor_hours,
-                    gmdate( DATE_ATOM, $next_allowed_at )
-                ) );
-
-                // Stash the suppressed event so the post-edit screen can show
-                // a one-shot admin notice the next time the editor opens it.
-                update_post_meta( (int) $post->ID, '_hge_klaviyo_tier_suppressed', array(
-                    'plan'             => $active_plan,
-                    'last_send'        => $last_send,
-                    'next_allowed_at'  => $next_allowed_at,
-                    'tier_floor_hours' => $floor_hours,
-                    'suppressed_at'    => time(),
-                ) );
-
-                return; // no schedule, no deferred send — Free/Core caps are hard
-            }
-        }
-
-        // In Web Feed mode the dispatch must run "now" (transient with post_id has 1h TTL),
-        // so we honour cooldown by scheduling AS at the future time. Other modes can use
-        // Klaviyo's `static` send strategy and dispatch immediately.
-        $is_web_feed = ! empty( $rule['use_web_feed'] ) && ! empty( $rule['template_id'] );
-
-        if ( $is_web_feed ) {
+        if ( $defer ) {
             $plan = hge_klaviyo_nl_compute_send_time_for_slug( $rule['tag_slug'] );
             $when = $plan['time'];
 
@@ -154,13 +103,11 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
                 hge_klaviyo_nl_set_last_send_for_slug( $rule['tag_slug'], (int) $when );
                 if ( $when > time() + 60 ) {
                     update_post_meta( $post->ID, HGE_KLAVIYO_NL_META_SCHED_FOR, gmdate( DATE_ATOM, $when ) );
-                    // Dispatch log (Core+ — FcRapid1923-8ou).
-                    if ( function_exists( 'hge_klaviyo_nl_log_event' ) ) {
-                        hge_klaviyo_nl_log_event( (int) $post->ID, 'scheduled', array(
-                            'rule_tag_slug' => (string) $rule['tag_slug'],
-                            'scheduled_for' => (int) $when,
-                        ) );
-                    }
+                    /** @since 3.0.17 Dispatch lifecycle event: scheduled | sent | failed. */
+                    do_action( 'hge_klaviyo_nl_dispatch_event', (int) $post->ID, 'scheduled', array(
+                        'rule_tag_slug' => (string) $rule['tag_slug'],
+                        'scheduled_for' => (int) $when,
+                    ) );
                 }
                 return;
             }
@@ -171,8 +118,8 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
             return;
         }
 
-        // Legacy mode (per-campaign template). Cooldown is enforced by passing
-        // a `static` send strategy to Klaviyo at dispatch time; AS just runs immediately.
+        // Default mode. Cooldown is enforced by passing a `static` send strategy
+        // to Klaviyo at dispatch time; AS just runs immediately.
         if ( function_exists( 'as_enqueue_async_action' ) ) {
             if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( $hook, $args, 'hge-klaviyo' ) ) {
                 return;
@@ -251,21 +198,6 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
         $included = (array) ( $rule['included_list_ids'] ?? array() );
         $excluded = (array) ( $rule['excluded_list_ids'] ?? array() );
 
-        // Auto-exclude unsubscribed (since 3.0.15 / FcRapid1923-8cx) — Core+.
-        // Appends the configured suppression list/segment id to the campaign's
-        // excluded audiences. No-op until a suppression id is set (Klaviyo still
-        // auto-suppresses unsubscribed profiles at send time regardless).
-        if ( function_exists( 'hge_klaviyo_active_plan' )
-            && in_array( hge_klaviyo_active_plan(), array( 'core', 'pro' ), true )
-            && ! empty( $settings['auto_exclude_unsubscribed'] ) ) {
-            $supp_id = isset( $settings['unsubscribed_list_id'] )
-                ? preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $settings['unsubscribed_list_id'] )
-                : '';
-            if ( '' !== $supp_id && ! in_array( $supp_id, $excluded, true ) ) {
-                $excluded[] = $supp_id;
-            }
-        }
-
         if ( '' === $api_key || empty( $included ) ) {
             HgE_Klaviyo_Logger::error( 'Missing settings — cannot dispatch', array(
                 'post_id'       => $post_id,
@@ -289,23 +221,20 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
             $excerpt_max   = (int) apply_filters( 'hge_klaviyo_excerpt_length', 120 );
             $title         = trim( wp_strip_all_tags( get_the_title( $post ) ) );
 
-            // Manual per-post overrides (since 3.0.15 / FcRapid1923-dcr) — Core+ only.
-            // When set, the editable "Newsletter excerpt / image" fields in the post
-            // meta box take precedence over get_the_excerpt() / the featured image.
-            $dcr_ok     = function_exists( 'hge_klaviyo_active_plan' )
-                && in_array( hge_klaviyo_active_plan(), array( 'core', 'pro' ), true );
-            $ov_excerpt = $dcr_ok ? trim( (string) get_post_meta( $post_id, '_klaviyo_newsletter_excerpt', true ) ) : '';
-            $ov_image   = $dcr_ok ? trim( (string) get_post_meta( $post_id, '_klaviyo_newsletter_image', true ) ) : '';
-
-            $excerpt_full = '' !== $ov_excerpt
-                ? wp_strip_all_tags( $ov_excerpt )
-                : trim( wp_strip_all_tags( get_the_excerpt( $post ) ) );
+            /**
+             * Newsletter excerpt / image for a post (since 3.0.17). Default: the post
+             * excerpt and the featured image; extensions may supply per-post values.
+             *
+             * @since 3.0.17
+             */
+            $excerpt_full = (string) apply_filters( 'hge_klaviyo_nl_post_excerpt', trim( wp_strip_all_tags( get_the_excerpt( $post ) ) ), $post_id, $post );
+            $excerpt_full = trim( wp_strip_all_tags( $excerpt_full ) );
             $excerpt_short = mb_substr( $excerpt_full, 0, $excerpt_max );
             if ( mb_strlen( $excerpt_full ) > $excerpt_max ) {
                 $excerpt_short = rtrim( $excerpt_short ) . '…';
             }
 
-            $image_url = '' !== $ov_image ? $ov_image : get_the_post_thumbnail_url( $post_id, 'full' );
+            $image_url = (string) apply_filters( 'hge_klaviyo_nl_post_image', (string) get_the_post_thumbnail_url( $post_id, 'full' ), $post_id, $post );
             if ( ! $image_url ) {
                 $image_url = '';
             }
@@ -323,46 +252,29 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
                     get_permalink( $post )
                 );
 
-            $is_web_feed = ! empty( $rule['use_web_feed'] ) && ! empty( $rule['template_id'] );
+            /**
+             * Campaign template (since 3.0.17). Default null: the built-in HTML
+             * template is rendered and created in Klaviyo for this send. An
+             * extension may return array( 'template_id' => string, 'send_now' => bool )
+             * to reuse an existing Klaviyo template instead. With send_now = true the
+             * campaign is sent immediately (the extension handled the cooldown itself,
+             * see hge_klaviyo_nl_defer_dispatch).
+             *
+             * @since 3.0.17
+             * @param array|null $template Null = built-in template.
+             * @param WP_Post    $post
+             * @param array      $rule     The matched rule.
+             * @param array      $settings Plugin settings.
+             */
+            $custom_tpl  = apply_filters( 'hge_klaviyo_nl_campaign_template', null, $post, $rule, $settings );
+            $template_id = is_array( $custom_tpl ) ? (string) preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) ( $custom_tpl['template_id'] ?? '' ) ) : '';
+            $send_now    = '' !== $template_id && ! empty( $custom_tpl['send_now'] );
 
-            if ( $is_web_feed ) {
-                // Per-rule keyed transient (since 3.0.0). Keyed on web_feed_name so
-                // each rule serves its own active post on /feed/klaviyo-current.json?name=<feed>.
-                // The legacy unkeyed transient is also written when web_feed_name === 'fc_news'
-                // (resolved by hge_klaviyo_nl_transient_key_for_feed). That branch preserves
-                // Klaviyo Web Feed URLs from the original FC Rapid 1923 deployment that did
-                // not carry a ?name= query parameter; new installs default to 'newsletter_feed'.
-                $feed_name = (string) ( $rule['web_feed_name'] ?? '' );
-                $keyed_key = function_exists( 'hge_klaviyo_nl_transient_key_for_feed' )
-                    ? hge_klaviyo_nl_transient_key_for_feed( $feed_name )
-                    : HGE_KLAVIYO_NL_TRANSIENT_CURRENT;
-                set_transient( $keyed_key, (int) $post_id, HOUR_IN_SECONDS );
-
-                $template_id   = (string) $rule['template_id'];
+            if ( $send_now ) {
                 $send_strategy = array( 'method' => 'immediate' );
                 $plan          = array( 'mode' => 'immediate', 'time' => time() );
             } else {
-                // Resolve which template to assign to the campaign-message.
-                //
-                // Reusable Klaviyo templates (since 3.0.15 / FcRapid1923-bn2) — Core/Pro:
-                // pick an existing template the customer already built in Klaviyo
-                // (per-post override → default setting) so we DON'T create a brand-new
-                // template on every send. Free (and Core/Pro that left it on "Built-in
-                // HTML") keep the built-in renderer, which creates a per-send CODE template.
-                $bn2_ok = function_exists( 'hge_klaviyo_active_plan' )
-                    && in_array( hge_klaviyo_active_plan(), array( 'core', 'pro' ), true );
-                $selected_template = '';
-                if ( $bn2_ok ) {
-                    $per_post = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) get_post_meta( $post_id, '_klaviyo_template_id', true ) );
-                    $selected_template = '' !== $per_post
-                        ? $per_post
-                        : preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) ( $settings['default_template_id'] ?? '' ) );
-                }
-
-                if ( '' !== $selected_template ) {
-                    // Reuse the customer's existing Klaviyo template — no template created.
-                    $template_id = $selected_template;
-                } else {
+                if ( '' === $template_id ) {
                     $rendered = hge_klaviyo_build_email_body( $post, $title, $excerpt_short, $image_url, $url_with_utm );
                     $template_payload = array(
                         'data' => array(
@@ -386,7 +298,7 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
                 }
 
                 // Per-rule cooldown: timer keyed on the rule's tag_slug (applies to both
-                // the reused-template and built-in-HTML paths).
+                // the extension-template and built-in-HTML paths).
                 $plan = function_exists( 'hge_klaviyo_nl_compute_send_time_for_slug' )
                     ? hge_klaviyo_nl_compute_send_time_for_slug( $rule['tag_slug'] )
                     : array( 'mode' => 'immediate', 'time' => time() );
@@ -410,7 +322,7 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
             }
 
             // Creează campanie (auto-creează un campaign-message)
-            // Filters expose extension points for the Pro plugin (Tier 2 / 3 features)
+            // Filters expose extension points for add-ons and theme code.
             $audience_included = apply_filters( 'hge_klaviyo_audience_included', array_values( array_map( 'strval', $included ) ), $post_id, $settings );
             $audience_excluded = apply_filters( 'hge_klaviyo_audience_excluded', array_values( array_map( 'strval', $excluded ) ), $post_id, $settings );
             $send_strategy     = apply_filters( 'hge_klaviyo_send_strategy', $send_strategy, $post_id, $settings );
@@ -424,7 +336,7 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
                 $message_content['reply_to_email'] = $reply_to;
             }
             // Note: from_email + from_label intentionally omitted — Klaviyo will use the
-            // account default sender. Pro plugin can override via the filter below.
+            // account default sender. Override via the filter below.
             $message_content = apply_filters( 'hge_klaviyo_message_content', $message_content, $post_id, $settings );
 
             $campaign_payload = array(
@@ -469,6 +381,11 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
             if ( '' === $campaign_id ) {
                 throw new RuntimeException( 'create_campaign: missing id' );
             }
+            // Persist the campaign id right away (since 3.0.17). If assign_template
+            // or send fails afterwards (e.g. a timeout on a send Klaviyo actually
+            // accepted), the anti-duplicate guard above stops any later re-dispatch
+            // of this post from creating and sending a second campaign.
+            update_post_meta( $post_id, HGE_KLAVIYO_NL_META_CAMP_ID, $campaign_id );
             $message_id = '';
             if ( ! empty( $campaign['data']['relationships']['campaign-messages']['data'][0]['id'] ) ) {
                 $message_id = (string) $campaign['data']['relationships']['campaign-messages']['data'][0]['id'];
@@ -525,15 +442,11 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
                 hge_klaviyo_nl_set_last_send_for_slug( $rule['tag_slug'], (int) $plan['time'] );
             }
             delete_post_meta( $post_id, HGE_KLAVIYO_NL_META_ERROR );
-            delete_post_meta( $post_id, '_klaviyo_retry_attempt' ); // clear any retry counter (FcRapid1923-mrb)
 
-            // Dispatch log (Core+ — FcRapid1923-8ou).
-            if ( function_exists( 'hge_klaviyo_nl_log_event' ) ) {
-                hge_klaviyo_nl_log_event( $post_id, 'sent', array(
-                    'rule_tag_slug' => (string) $rule['tag_slug'],
-                    'campaign_id'   => $campaign_id,
-                ) );
-            }
+            do_action( 'hge_klaviyo_nl_dispatch_event', $post_id, 'sent', array(
+                'rule_tag_slug' => (string) $rule['tag_slug'],
+                'campaign_id'   => $campaign_id,
+            ) );
 
         } catch ( \Throwable $e ) {
             $err_msg  = $e->getMessage();
@@ -544,57 +457,26 @@ if ( ! function_exists( 'hge_klaviyo_dispatch_newsletter' ) ) {
                 'message' => $err_msg,
             ) );
 
-            // Automatic retry with exponential backoff (since 3.0.15 / FcRapid1923-mrb) — Core+.
-            // SAFETY: only retry transient failures (5xx / 429 / network) that happened
-            // BEFORE a campaign was created (create_template / create_campaign stage —
-            // identified by the exception message prefix), so a retry can never produce a
-            // duplicate Klaviyo campaign. assign_template / send failures are NOT retried.
-            $retry_plan_ok = function_exists( 'hge_klaviyo_active_plan' )
-                && in_array( hge_klaviyo_active_plan(), array( 'core', 'pro' ), true );
-            $pre_campaign  = ( 0 === strpos( $err_msg, 'create_template:' ) || 0 === strpos( $err_msg, 'create_campaign:' ) );
-            $transient     = (bool) preg_match( '/HTTP (5\d\d|429)|timed out|timeout|cURL error|could not resolve|Connection/i', $err_msg );
-
-            $retried = false;
-            if ( $retry_plan_ok && $pre_campaign && $transient ) {
-                $max     = (int) ( $settings['retry_max_attempts'] ?? 3 );
-                $max     = max( 1, min( 5, $max ) );
-                $attempt = (int) get_post_meta( $post_id, '_klaviyo_retry_attempt', true );
-                if ( $attempt < $max ) {
-                    $attempt++;
-                    update_post_meta( $post_id, '_klaviyo_retry_attempt', $attempt );
-                    $backoff = array( 1 => 60, 2 => 300, 3 => 1800 ); // +1min, +5min, +30min
-                    $delay   = isset( $backoff[ $attempt ] ) ? $backoff[ $attempt ] : 1800;
-                    $when    = time() + $delay;
-                    $retry_args = array( $post_id, $rule_slug );
-                    if ( function_exists( 'as_schedule_single_action' ) ) {
-                        as_schedule_single_action( $when, HGE_KLAVIYO_NL_HOOK, $retry_args, 'hge-klaviyo' );
-                    } elseif ( ! wp_next_scheduled( HGE_KLAVIYO_NL_HOOK, $retry_args ) ) {
-                        wp_schedule_single_event( $when, HGE_KLAVIYO_NL_HOOK, $retry_args );
-                    }
-                    update_post_meta( $post_id, HGE_KLAVIYO_NL_META_ERROR, sprintf( 'retry_%d_of_%d_scheduled: %s', $attempt, $max, $err_msg ) );
-                    HgE_Klaviyo_Logger::warning( 'Dispatch failed — retry scheduled (exponential backoff)', array(
-                        'post_id' => $post_id, 'attempt' => $attempt, 'max' => $max, 'delay_s' => $delay,
-                    ) );
-                    if ( function_exists( 'hge_klaviyo_nl_log_event' ) ) {
-                        hge_klaviyo_nl_log_event( $post_id, 'pending', array(
-                            'rule_tag_slug' => $rule_slug, 'attempt' => $attempt,
-                            'error' => $err_msg, 'scheduled_for' => $when,
-                        ) );
-                    }
-                    $retried = true;
-                }
-            }
+            /**
+             * Retry hook (since 3.0.17). An extension may reschedule the dispatch
+             * (and record its own state) and return true; the post is then left
+             * pending. Default false: the post is marked failed.
+             *
+             * @since 3.0.17
+             * @param bool   $retried   Default false.
+             * @param int    $post_id
+             * @param string $rule_slug
+             * @param string $err_msg   Exception message, prefixed with the failing stage
+             *                          (create_template: / create_campaign: / assign_template: / send:).
+             */
+            $retried = (bool) apply_filters( 'hge_klaviyo_nl_dispatch_retry', false, $post_id, $rule_slug, $err_msg );
 
             if ( ! $retried ) {
-                // Not retryable, or retries exhausted — mark failed.
-                $final_attempt = (int) get_post_meta( $post_id, '_klaviyo_retry_attempt', true );
                 update_post_meta( $post_id, HGE_KLAVIYO_NL_META_ERROR, $err_msg );
-                delete_post_meta( $post_id, '_klaviyo_retry_attempt' );
-                if ( function_exists( 'hge_klaviyo_nl_log_event' ) ) {
-                    hge_klaviyo_nl_log_event( $post_id, 'failed', array(
-                        'rule_tag_slug' => $rule_slug, 'error' => $err_msg, 'attempt' => $final_attempt,
-                    ) );
-                }
+                do_action( 'hge_klaviyo_nl_dispatch_event', $post_id, 'failed', array(
+                    'rule_tag_slug' => $rule_slug,
+                    'error'         => $err_msg,
+                ) );
             }
         } finally {
             delete_post_meta( $post_id, HGE_KLAVIYO_NL_META_LOCK );

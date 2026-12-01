@@ -12,22 +12,23 @@
  *     'min_interval_hours'  => int     (default: 12) — cooldown duration applied PER RULE
  *     'debug_mode'          => bool    (gates the Status tab visibility)
  *     'tag_rules'           => array<int, array{
- *         tag_slug:          string,   // single slug for Free/Core; comma-separated allowed for Pro (OR semantics)
- *         included_list_ids: array,
+ *         tag_slug:          string,   // WordPress tag slug that triggers the rule
+ *         included_list_ids: array,    // Klaviyo list / segment IDs
  *         excluded_list_ids: array,
- *         template_id:       string,
- *         use_web_feed:      bool,
- *         web_feed_name:     string,
+ *         web_feed_name:     string,   // ?name= of /feed/klaviyo-current.json
+ *         feed_filters:      array,
  *     }>
+ *
+ * Keys added by extensions (through the hge_klaviyo_nl_settings_defaults /
+ * hge_klaviyo_nl_default_rule filters) are kept as stored when the extension
+ * is not active, so its configuration survives a deactivation.
  *   )
  *
  * Per-rule cooldown timestamps are stored in a separate option `hge_klaviyo_last_send_at_by_slug`
  * keyed by the rule's tag_slug — independent timers per rule survive reorder.
  *
- * Tier caps (enforced by the sanitiser):
- *   - Free  → 1 rule  | 1 included list, 0 excluded, no template (built-in HTML only)
- *   - Core  → 2 rules | 1+1 lists per rule, template_id allowed
- *   - Pro   → 5 rules | up to 15 combined lists per rule (Klaviyo limit), comma-separated tag_slug allowed
+ * Limits (enforced by the sanitiser): up to HGE_KLAVIYO_NL_MAX_RULES rules and the
+ * Klaviyo per-campaign limit of 15 included + excluded audiences per rule.
  *
  * @package HgE\KlaviyoNewsletter
  */
@@ -40,25 +41,30 @@ if ( ! defined( 'HGE_KLAVIYO_NL_OPT_SETTINGS' ) ) {
     define( 'HGE_KLAVIYO_NL_OPT_SETTINGS',          'hge_klaviyo_nl_settings' );
     define( 'HGE_KLAVIYO_NL_OPT_LAST_SEND_BY_SLUG', 'hge_klaviyo_last_send_at_by_slug' );
 }
+if ( ! defined( 'HGE_KLAVIYO_NL_MAX_RULES' ) ) {
+    define( 'HGE_KLAVIYO_NL_MAX_RULES', 50 );
+}
+
+// Pre-3.0 top-level keys (moved into tag_rules in 3.0.0) — dropped at read time.
+const HGE_KLAVIYO_NL_LEGACY_KEYS = array( 'included_list_ids', 'excluded_list_ids', 'template_id', 'use_web_feed', 'web_feed_name' );
 
 if ( ! function_exists( 'hge_klaviyo_nl_default_rule' ) ) {
     /**
      * Skeleton for a fresh empty rule.
      */
     function hge_klaviyo_nl_default_rule() {
-        return array(
+        /**
+         * @since 3.0.17 Filterable so extensions can add their own per-rule keys.
+         */
+        return apply_filters( 'hge_klaviyo_nl_default_rule', array(
             'tag_slug'          => '',
             'included_list_ids' => array(),
             'excluded_list_ids' => array(),
-            'template_id'       => '',
-            'use_web_feed'      => false,
             // Default Web Feed name on fresh installs. Customers usually rename
             // this to match what's configured in Klaviyo → Settings → Web Feeds.
             'web_feed_name'     => 'newsletter_feed',
             // Per-feed content filters (since 3.0.14 / FcRapid1923-dvs).
-            // Pro-gated in the UI but the schema lives on every tier so an
-            // upgrade activates filters without any data migration. Empty =
-            // no filter applied (matches the pre-3.0.14 behaviour).
+            // Empty = no filter applied (matches the pre-3.0.14 behaviour).
             'feed_filters'      => array(
                 'include_category_ids' => array(), // term IDs from 'category'
                 'exclude_category_ids' => array(),
@@ -70,7 +76,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_default_rule' ) ) {
                 'include_custom'       => array(),
                 'exclude_custom'       => array(),
             ),
-        );
+        ) );
     }
 }
 
@@ -89,24 +95,12 @@ if ( ! function_exists( 'hge_klaviyo_nl_settings_defaults' ) ) {
             'reply_to_email'     => '',
             'min_interval_hours' => 12,
             'debug_mode'         => false,
-            // Dynamic UTM (since 3.0.15 / FcRapid1923-5a3) — available on every plan.
+            // Dynamic UTM (since 3.0.15 / FcRapid1923-5a3).
             'utm_source'              => 'klaviyo',
             'utm_medium'              => 'email',
             'utm_campaign_use_slug'   => true,  // true = post slug; false = stable post-<id> token
             'utm_content_use_post_id' => false, // true = post id; false = "newsletter"
-            // Auto-retry on transient API failure (since 3.0.15 / FcRapid1923-mrb) — Core+.
-            'retry_max_attempts'      => 3,     // 1..5; backoff +1/+5/+30 min
-            // Auto-exclude unsubscribed (since 3.0.15 / FcRapid1923-8cx) — Core+.
-            // When ON and a suppression list/segment id is set, that id is added to
-            // every campaign's excluded audiences. (Klaviyo also auto-suppresses
-            // unsubscribed profiles at send time; this is an explicit extra guard.)
-            'auto_exclude_unsubscribed' => true,
-            'unsubscribed_list_id'      => '',
-            // Reusable Klaviyo template (since 3.0.15 / FcRapid1923-bn2) — Core/Pro.
-            // Empty = built-in HTML (Free behaviour). When set, the dispatcher reuses
-            // this existing Klaviyo template instead of creating one per send.
-            'default_template_id'       => '',
-            // Kill switch (since 3.0.16 / FcRapid1923-lxe) — every plan. Turns off
+            // Kill switch (since 3.0.16 / FcRapid1923-lxe). Turns off
             // ALL non-dispatch background activity (API cache warmup). Campaign
             // dispatch + its retries keep working. Hosts can force it via the
             // HGE_KLAVIYO_NL_DISABLE_BACKGROUND constant in wp-config.php.
@@ -118,10 +112,9 @@ if ( ! function_exists( 'hge_klaviyo_nl_settings_defaults' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_nl_get_settings' ) ) {
     /**
-     * @since 3.0.0  Hard-filters the stored option to the current schema.
-     *               Legacy keys from v2.x (`included_list_ids`, `excluded_list_ids`,
-     *               `template_id`, `use_web_feed`, `web_feed_name`) are silently dropped
-     *               at read time — no migration shim. We're at T0 so this is safe.
+     * @since 3.0.0  Legacy top-level keys from v2.x are dropped at read time.
+     * @since 3.0.17 Keys that are not in the defaults (added by an extension) are
+     *               kept, so an extension's configuration survives its deactivation.
      */
     function hge_klaviyo_nl_get_settings() {
         $stored = get_option( HGE_KLAVIYO_NL_OPT_SETTINGS, array() );
@@ -131,8 +124,8 @@ if ( ! function_exists( 'hge_klaviyo_nl_get_settings' ) ) {
         $defaults = hge_klaviyo_nl_settings_defaults();
         $merged   = wp_parse_args( $stored, $defaults );
 
-        // Drop any keys not in defaults (kills legacy v2.x keys at runtime view)
-        $merged = array_intersect_key( $merged, $defaults );
+        // Drop legacy v2.x top-level keys (moved into tag_rules in 3.0.0).
+        $merged = array_diff_key( $merged, array_flip( HGE_KLAVIYO_NL_LEGACY_KEYS ) );
 
         // Ensure `tag_rules` is always an array of fully-shaped rules
         if ( ! is_array( $merged['tag_rules'] ) || empty( $merged['tag_rules'] ) ) {
@@ -143,8 +136,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_get_settings' ) ) {
                 if ( ! is_array( $rule ) ) {
                     return $skeleton;
                 }
-                $rule = array_merge( $skeleton, $rule );
-                return array_intersect_key( $rule, $skeleton );
+                return array_merge( $skeleton, $rule );
             }, array_values( $merged['tag_rules'] ) );
         }
 
@@ -160,70 +152,29 @@ if ( ! function_exists( 'hge_klaviyo_nl_get_setting' ) ) {
 }
 
 // =============================================================================
-// Tier-aware helpers for the rules system
+// Rules system helpers
 // =============================================================================
 
 if ( ! function_exists( 'hge_klaviyo_nl_max_rules' ) ) {
     /**
-     * Maximum number of tag rules allowed under the active plan.
+     * Maximum number of tag rules (a UI / sanity bound, not a plan limit).
      *
      * @since 3.0.0
-     * @return int 1 (Free) | 2 (Core) | 5 (Pro)
+     * @since 3.0.17 Same bound for every install (HGE_KLAVIYO_NL_MAX_RULES, default 50).
+     * @return int
      */
     function hge_klaviyo_nl_max_rules() {
-        $plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        switch ( $plan ) {
-            case 'pro':
-                return 5;
-            case 'core':
-                return 2;
-            default:
-                return 1;
-        }
-    }
-}
-
-if ( ! function_exists( 'hge_klaviyo_nl_supports_multi_tag_rule' ) ) {
-    /**
-     * Whether the active plan accepts comma-separated tag slugs in a single rule
-     * (OR semantics — post matches if ANY of the slugs is present).
-     *
-     * @since 3.0.0
-     */
-    function hge_klaviyo_nl_supports_multi_tag_rule() {
-        $plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        return 'pro' === $plan;
-    }
-}
-
-if ( ! function_exists( 'hge_klaviyo_nl_rule_caps' ) ) {
-    /**
-     * Per-rule list/template caps based on plan.
-     *
-     * @return array{ max_included:int, max_excluded:int, allow_template:bool, allow_web_feed:bool, allow_feed_filters:bool }
-     */
-    function hge_klaviyo_nl_rule_caps() {
-        $plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        switch ( $plan ) {
-            case 'pro':
-                // allow_feed_filters: per-rule category/tag/taxonomy include+exclude filters (since 3.0.14 / FcRapid1923-dvs).
-                return array( 'max_included' => 15, 'max_excluded' => 15, 'allow_template' => true, 'allow_web_feed' => true, 'allow_feed_filters' => true );
-            case 'core':
-                return array( 'max_included' => 1,  'max_excluded' => 1,  'allow_template' => true, 'allow_web_feed' => true, 'allow_feed_filters' => false );
-            default:
-                return array( 'max_included' => 1,  'max_excluded' => 0,  'allow_template' => false, 'allow_web_feed' => false, 'allow_feed_filters' => false );
-        }
+        return max( 1, (int) apply_filters( 'hge_klaviyo_nl_max_rules', HGE_KLAVIYO_NL_MAX_RULES ) );
     }
 }
 
 if ( ! function_exists( 'hge_klaviyo_nl_get_matching_rule' ) ) {
     /**
-     * Find the first rule that matches a post, by priority (array order).
-     * On Pro, a rule's tag_slug may be a comma-separated list — we match if the
-     * post has ANY of the listed tags (OR semantics).
+     * Find the first rule that matches a post, by priority (array order): the post
+     * must carry the rule's tag and satisfy the rule's feed_filters.
      *
      * The resolved match passes through the `hge_klaviyo_nl_matching_rule` filter
-     * before returning, so Pro / theme code can override the default
+     * before returning, so extensions / theme code can override the default
      * first-tag-wins behaviour (e.g., AND semantics, custom scoring, taxonomy
      * other than `post_tag`).
      *
@@ -244,8 +195,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_get_matching_rule' ) ) {
             if ( '' === $slug ) {
                 continue;
             }
-            // Comma-separated → multi-tag (Pro). Single slug for Free/Core works the same way.
-            $tags = array_filter( array_map( 'trim', explode( ',', $slug ) ), 'strlen' );
+            $tags = array( trim( $slug ) );
             foreach ( $tags as $t ) {
                 if ( has_tag( $t, $post ) ) {
                     // Per-feed content filters check (since 3.0.14 / FcRapid1923-dvs).
@@ -373,14 +323,14 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_settings' ) ) {
         if ( isset( $input['debug_mode'] ) ) {
             $out['debug_mode'] = (bool) $input['debug_mode'];
         }
-        // Kill switch (since 3.0.16 / FcRapid1923-lxe) — every plan. Unchecked
+        // Kill switch (since 3.0.16 / FcRapid1923-lxe). Unchecked
         // checkbox is absent from POST → falls back to the default (false),
         // same semantics as debug_mode.
         if ( isset( $input['disable_background_jobs'] ) ) {
             $out['disable_background_jobs'] = (bool) $input['disable_background_jobs'];
         }
 
-        // Dynamic UTM (since 3.0.15 / FcRapid1923-5a3) — every plan.
+        // Dynamic UTM (since 3.0.15 / FcRapid1923-5a3).
         if ( isset( $input['utm_source'] ) ) {
             $v = trim( sanitize_text_field( (string) $input['utm_source'] ) );
             $out['utm_source'] = '' !== $v ? $v : 'klaviyo';
@@ -392,22 +342,6 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_settings' ) ) {
         $out['utm_campaign_use_slug']   = ! empty( $input['utm_campaign_use_slug'] );
         $out['utm_content_use_post_id'] = ! empty( $input['utm_content_use_post_id'] );
 
-        // Auto-retry max attempts (since 3.0.15 / FcRapid1923-mrb) — clamp 1..5.
-        if ( isset( $input['retry_max_attempts'] ) ) {
-            $out['retry_max_attempts'] = max( 1, min( 5, (int) $input['retry_max_attempts'] ) );
-        }
-
-        // Auto-exclude unsubscribed (since 3.0.15 / FcRapid1923-8cx).
-        $out['auto_exclude_unsubscribed'] = ! empty( $input['auto_exclude_unsubscribed'] );
-        if ( isset( $input['unsubscribed_list_id'] ) ) {
-            $out['unsubscribed_list_id'] = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $input['unsubscribed_list_id'] );
-        }
-
-        // Reusable Klaviyo template default (since 3.0.15 / FcRapid1923-bn2).
-        if ( isset( $input['default_template_id'] ) ) {
-            $out['default_template_id'] = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $input['default_template_id'] );
-        }
-
         if ( isset( $input['tag_rules'] ) && is_array( $input['tag_rules'] ) ) {
             $out['tag_rules'] = hge_klaviyo_nl_sanitize_rules( $input['tag_rules'] );
         }
@@ -418,8 +352,19 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_settings' ) ) {
             $out['tag_rules'] = hge_klaviyo_nl_settings_defaults()['tag_rules'];
         }
 
+        // Keys that are not part of the defaults belong to an extension: keep the
+        // stored value (since 3.0.17), so deactivating the extension and saving
+        // the settings does not wipe its configuration. An active extension
+        // re-sanitises its keys from $input through the filter below.
+        $stored_raw = get_option( HGE_KLAVIYO_NL_OPT_SETTINGS, array() );
+        if ( is_array( $stored_raw ) ) {
+            foreach ( array_diff_key( $stored_raw, $out, array_flip( HGE_KLAVIYO_NL_LEGACY_KEYS ) ) as $key => $value ) {
+                $out[ $key ] = $value;
+            }
+        }
+
         /**
-         * Filter sanitised settings — Pro feature modules use this to add their fields.
+         * Filter sanitised settings — extensions use this to add their fields.
          *
          * @since 2.2.0
          */
@@ -429,25 +374,25 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_settings' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_nl_sanitize_rules' ) ) {
     /**
-     * Sanitise an array of rule dicts. Enforces tier caps:
+     * Sanitise an array of rule dicts:
      *   - rule count ≤ hge_klaviyo_nl_max_rules()
-     *   - tag_slug: single slug (Free/Core) or comma-separated (Pro)
-     *   - per-rule list/template caps via hge_klaviyo_nl_rule_caps()
+     *   - tag_slug: a single slug
      *   - Klaviyo per-campaign limit: included + excluded ≤ 15
+     *   - keys that are not part of the default rule (added by an extension) keep
+     *     their stored value; an active extension re-sanitises them through the
+     *     hge_klaviyo_nl_sanitize_rule filter.
      *
      * @since 3.0.0
+     * @since 3.0.17 No plan-based caps; extension keys preserved.
      */
     function hge_klaviyo_nl_sanitize_rules( $raw_rules ) {
-        $max_rules     = hge_klaviyo_nl_max_rules();
-        $caps          = hge_klaviyo_nl_rule_caps();
-        $supports_multi = hge_klaviyo_nl_supports_multi_tag_rule();
-        $clean         = array();
+        $max_rules = hge_klaviyo_nl_max_rules();
+        $skeleton  = hge_klaviyo_nl_default_rule();
+        $clean     = array();
 
-        // Prior stored rules — used to preserve Pro-set feed_filters across a
-        // Free/Core save. The editor is locked on those tiers, so the form
-        // cannot legitimately carry feed_filters; we read the pre-save snapshot
-        // here (get_settings reads the stored option, which update_option has
-        // not overwritten yet) and reuse it by row position below.
+        // Pre-save snapshot of the stored rules (get_settings reads the stored
+        // option, which update_option has not overwritten yet), matched by row
+        // position: source of the values the form does not carry.
         $stored_settings = function_exists( 'hge_klaviyo_nl_get_settings' ) ? hge_klaviyo_nl_get_settings() : array();
         $stored_rules    = ( isset( $stored_settings['tag_rules'] ) && is_array( $stored_settings['tag_rules'] ) )
             ? array_values( $stored_settings['tag_rules'] )
@@ -460,14 +405,18 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_rules' ) ) {
             if ( ! is_array( $raw ) ) {
                 continue;
             }
+            $prior = ( isset( $stored_rules[ $raw_index ] ) && is_array( $stored_rules[ $raw_index ] ) ) ? $stored_rules[ $raw_index ] : array();
 
             $tag_slug = isset( $raw['tag_slug'] ) ? (string) $raw['tag_slug'] : '';
-            $tag_slug = hge_klaviyo_nl_sanitize_tag_slug( $tag_slug, $supports_multi );
+            // A comma-separated value can only come from an extension; when the form
+            // sends it back unchanged, keep it as stored rather than truncating it.
+            $keep_stored_slug = false !== strpos( $tag_slug, ',' ) && isset( $prior['tag_slug'] ) && $tag_slug === (string) $prior['tag_slug'];
+            $tag_slug = $keep_stored_slug ? (string) $prior['tag_slug'] : hge_klaviyo_nl_sanitize_tag_slug( $tag_slug, false );
             if ( '' === $tag_slug ) {
                 continue;
             }
 
-            // Lists — alphanumeric/dash whitelist on each ID
+            // Lists / segments — alphanumeric/dash whitelist on each ID
             $included = array();
             if ( isset( $raw['included_list_ids'] ) && is_array( $raw['included_list_ids'] ) ) {
                 $included = array_values( array_filter( array_map( static function ( $id ) {
@@ -483,37 +432,15 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_rules' ) ) {
 
             // Cross-exclude fail-safe (since 3.0.3): the same audience ID
             // cannot legitimately appear in both included and excluded — Klaviyo
-            // would reject the campaign payload. The Settings UI prevents this
-            // via JS, but direct DB writes / JSON imports could still produce
-            // conflicting values, so we strip duplicates from excluded.
-            // Included wins by convention (positive intent over exclusion).
+            // would reject the campaign payload. Included wins by convention.
             if ( ! empty( $included ) && ! empty( $excluded ) ) {
                 $excluded = array_values( array_diff( $excluded, $included ) );
             }
 
-            // Tier caps
-            $included = array_slice( $included, 0, $caps['max_included'] );
-            $excluded = array_slice( $excluded, 0, $caps['max_excluded'] );
+            // Klaviyo per-campaign hard limit: included + excluded ≤ 15.
+            $included = array_slice( $included, 0, 15 );
+            $excluded = array_slice( $excluded, 0, max( 0, 15 - count( $included ) ) );
 
-            // Klaviyo per-campaign hard limit (applies on top of tier caps)
-            $combined = count( $included ) + count( $excluded );
-            if ( $combined > 15 ) {
-                $allowed_inc = max( 0, 15 - count( $excluded ) );
-                $included    = array_slice( $included, 0, $allowed_inc );
-            }
-
-            $template_id = '';
-            if ( $caps['allow_template'] && isset( $raw['template_id'] ) ) {
-                $template_id = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $raw['template_id'] );
-            }
-
-            // `use_web_feed` (the toggle) stays Pro-gated — silently dropped to
-            // false on any plan that doesn't allow Web Feed. `web_feed_name`
-            // is editable on every plan since 3.0.11 (FcRapid1923-1bi) so admins
-            // can stage the feed name they intend to use before upgrading;
-            // the value persists across plan changes and only activates once
-            // the toggle becomes available.
-            $use_web_feed  = $caps['allow_web_feed'] ? ! empty( $raw['use_web_feed'] ) : false;
             $web_feed_name = 'newsletter_feed';
             if ( isset( $raw['web_feed_name'] ) ) {
                 $name = sanitize_key( (string) $raw['web_feed_name'] );
@@ -522,40 +449,38 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_rules' ) ) {
                 }
             }
 
-            // Per-feed content filters (since 3.0.14 / FcRapid1923-dvs).
-            // Schema lives on every tier so an upgrade activates filters
-            // without data migration, but the editing UI is Pro-gated via
-            // the `allow_feed_filters` cap. On Free/Core the sanitiser
-            // ignores the form submission and reuses whatever was already
-            // stored — so a Pro-customer-downgraded-to-Free keeps their
-            // filters intact (just can't edit them) and re-upgrading
-            // restores everything.
-            if ( ! empty( $caps['allow_feed_filters'] ) ) {
-                $feed_filters = hge_klaviyo_nl_sanitize_feed_filters(
-                    isset( $raw['feed_filters'] ) && is_array( $raw['feed_filters'] ) ? $raw['feed_filters'] : array()
-                );
-            } else {
-                // Free/Core: the editor is locked, so the submitted form must
-                // NOT be trusted to set feed_filters — otherwise a crafted POST
-                // (feed_filters[...] / feed_filters_locked[...]) would bypass the
-                // Pro gate. Reuse the prior stored value for this row instead,
-                // so Pro data survives a downgrade and re-activates on upgrade.
-                // Matched by row position in the stored rules.
-                $prior_filters = ( isset( $stored_rules[ $raw_index ]['feed_filters'] ) && is_array( $stored_rules[ $raw_index ]['feed_filters'] ) )
-                    ? $stored_rules[ $raw_index ]['feed_filters']
-                    : array();
-                $feed_filters = hge_klaviyo_nl_sanitize_feed_filters( $prior_filters );
-            }
+            // Per-feed content filters (since 3.0.14 / FcRapid1923-dvs). Taken from
+            // the form when present, otherwise the stored value for this row.
+            $feed_filters = hge_klaviyo_nl_sanitize_feed_filters(
+                isset( $raw['feed_filters'] ) && is_array( $raw['feed_filters'] )
+                    ? $raw['feed_filters']
+                    : ( isset( $prior['feed_filters'] ) && is_array( $prior['feed_filters'] ) ? $prior['feed_filters'] : array() )
+            );
 
-            $clean[] = array(
+            $rule = array(
                 'tag_slug'          => $tag_slug,
                 'included_list_ids' => $included,
                 'excluded_list_ids' => $excluded,
-                'template_id'       => $template_id,
-                'use_web_feed'      => $use_web_feed,
                 'web_feed_name'     => $web_feed_name,
                 'feed_filters'      => $feed_filters,
             );
+
+            // Extension-owned keys: keep the stored value.
+            foreach ( array_diff_key( $prior, $rule, array( '_rule_idx' => 1, '_rule_tag_matched' => 1 ) ) as $key => $value ) {
+                $rule[ $key ] = $value;
+            }
+            // Extension defaults for keys never stored yet.
+            $rule = array_merge( $skeleton, $rule );
+
+            /**
+             * Filter one sanitised rule — extensions sanitise their own keys here.
+             *
+             * @since 3.0.17
+             * @param array $rule  Sanitised rule.
+             * @param array $raw   Raw rule from the form.
+             * @param array $prior Stored rule at the same position (may be empty).
+             */
+            $clean[] = apply_filters( 'hge_klaviyo_nl_sanitize_rule', $rule, $raw, $prior );
         }
         return $clean;
     }
@@ -638,7 +563,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_post_matches_feed_filters' ) ) {
      * Per-post check for whether a published post satisfies the rule's
      * include/exclude category/tag/taxonomy filters. Called by the rule
      * matcher so that a tagged-but-wrong-category post does not trigger
-     * a Klaviyo campaign on Pro accounts that use feed filters.
+     * a Klaviyo campaign.
      *
      * Empty filters = pass-through (back-compat with rules saved before
      * 3.0.14 that have no feed_filters at all).
@@ -764,7 +689,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_feed_filters_to_tax_query' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_nl_sanitize_tag_slug' ) ) {
     /**
-     * Sanitise a tag_slug field. Single slug for Free/Core; comma-separated for Pro.
+     * Sanitise a tag_slug field: a single slug, or a comma-separated list when $allow_multi.
      */
     function hge_klaviyo_nl_sanitize_tag_slug( $raw, $allow_multi ) {
         $raw = (string) $raw;
@@ -775,7 +700,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_tag_slug' ) ) {
             $parts = array_values( array_unique( $parts ) );
             return implode( ',', $parts );
         }
-        // Free/Core: a single slug. If the user typed a comma-separated value
+        // Single slug. If the user typed a comma-separated value
         // we silently keep only the first non-empty token (UX safer than
         // collapsing the comma into a dash and producing a non-existent slug).
         if ( false !== strpos( $raw, ',' ) ) {

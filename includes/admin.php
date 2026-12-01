@@ -18,10 +18,10 @@
  *   hge_klaviyo_format_list_count
  *   hge_klaviyo_friendly_api_error
  *
- * Schema (Free 3.0.0+): one rule per card. Each rule holds tag_slug + per-rule
- * lists + per-rule template + per-rule Web Feed config. The Settings tab renders
- * a tier-gated cards UI; the sanitiser in settings.php enforces the same caps
- * server-side (defence in depth).
+ * Schema (3.0.0+): one rule per card. Each rule holds tag_slug + per-rule
+ * lists/segments + per-rule Web Feed name. Extensions add fields through the
+ * hge_klaviyo_rule_card_rows / hge_klaviyo_settings_rows actions; the sanitiser
+ * in settings.php validates everything server-side.
  *
  * @package HgE\KlaviyoNewsletter
  */
@@ -133,80 +133,13 @@ if ( ! function_exists( 'hge_klaviyo_render_meta_box' ) ) {
             echo '<p style="margin-top:8px;"><a href="' . esc_url( $reset_url ) . '" class="button" onclick="return confirm(\'' . esc_js( __( 'Reset the Klaviyo status for this post? This allows re-sending.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '\');">' . esc_html__( 'Reset status', 'hge-automated-post-campaigns-for-klaviyo' ) . '</a></p>';
         }
 
-        // Per-post newsletter overrides (since 3.0.15 / FcRapid1923-dcr) — Core+ only.
-        $dcr_plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        if ( in_array( $dcr_plan, array( 'core', 'pro' ), true ) ) {
-            $ov_excerpt = (string) get_post_meta( $post->ID, '_klaviyo_newsletter_excerpt', true );
-            $ov_image   = (string) get_post_meta( $post->ID, '_klaviyo_newsletter_image', true );
-            wp_nonce_field( 'hge_klaviyo_meta_' . $post->ID, 'hge_klaviyo_meta_nonce' );
-            echo '<hr style="margin:12px 0 8px;">';
-            echo '<p style="margin:0 0 6px;"><strong>' . esc_html__( 'Newsletter overrides', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong></p>';
-            echo '<p style="margin:0 0 8px;"><label for="hge_klaviyo_ov_excerpt" style="display:block;font-size:12px;margin-bottom:2px;">' . esc_html__( 'Excerpt override (max 200)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label>';
-            echo '<textarea id="hge_klaviyo_ov_excerpt" name="hge_klaviyo_ov_excerpt" rows="3" maxlength="200" style="width:100%;box-sizing:border-box;">' . esc_textarea( $ov_excerpt ) . '</textarea></p>';
-            echo '<p style="margin:0;"><label for="hge_klaviyo_ov_image" style="display:block;font-size:12px;margin-bottom:2px;">' . esc_html__( 'Image URL fallback', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label>';
-            echo '<input type="url" id="hge_klaviyo_ov_image" name="hge_klaviyo_ov_image" value="' . esc_attr( $ov_image ) . '" style="width:100%;box-sizing:border-box;" placeholder="https://…" /></p>';
-            echo '<p class="description" style="font-size:11px;">' . esc_html__( 'Used in the built-in newsletter instead of the post excerpt / featured image when set.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-            // Per-post Klaviyo template override (FcRapid1923-bn2).
-            echo '<p style="margin:10px 0 0;"><label for="hge_klaviyo_ov_template" style="display:block;font-size:12px;margin-bottom:2px;">' . esc_html__( 'Template for this post', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label>';
-            hge_klaviyo_nl_render_template_select( 'hge_klaviyo_ov_template', (string) get_post_meta( $post->ID, '_klaviyo_template_id', true ), __( 'Use default', 'hge-automated-post-campaigns-for-klaviyo' ), 'hge_klaviyo_ov_template' );
-            echo '</p>';
-        } elseif ( function_exists( 'hge_klaviyo_upgrade_cta_html' ) ) {
-            echo '<hr style="margin:12px 0 8px;"><p style="font-size:12px;margin:0;">' . esc_html__( 'Per-post excerpt / image override', 'hge-automated-post-campaigns-for-klaviyo' ) . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'core' ) ) . '</p>';
-        }
-    }
-}
-
-// Save the per-post newsletter override fields (FcRapid1923-dcr).
-add_action( 'save_post_post', 'hge_klaviyo_save_meta_box', 10, 2 );
-
-if ( ! function_exists( 'hge_klaviyo_save_meta_box' ) ) {
-    function hge_klaviyo_save_meta_box( $post_id, $post ) {
-        if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
-            return;
-        }
-        if ( ! isset( $_POST['hge_klaviyo_meta_nonce'] ) ) {
-            return;
-        }
-        $nonce = sanitize_text_field( wp_unslash( $_POST['hge_klaviyo_meta_nonce'] ) );
-        if ( ! wp_verify_nonce( $nonce, 'hge_klaviyo_meta_' . $post_id ) ) {
-            return;
-        }
-        if ( ! current_user_can( 'edit_post', $post_id ) ) {
-            return;
-        }
-        // Core+ only — fields aren't rendered on Free, so ignore any crafted POST.
-        $plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        if ( ! in_array( $plan, array( 'core', 'pro' ), true ) ) {
-            return;
-        }
-
-        $excerpt = isset( $_POST['hge_klaviyo_ov_excerpt'] )
-            ? mb_substr( sanitize_textarea_field( wp_unslash( $_POST['hge_klaviyo_ov_excerpt'] ) ), 0, 200 )
-            : '';
-        if ( '' !== trim( $excerpt ) ) {
-            update_post_meta( $post_id, '_klaviyo_newsletter_excerpt', $excerpt );
-        } else {
-            delete_post_meta( $post_id, '_klaviyo_newsletter_excerpt' );
-        }
-
-        $image = isset( $_POST['hge_klaviyo_ov_image'] )
-            ? esc_url_raw( wp_unslash( $_POST['hge_klaviyo_ov_image'] ) )
-            : '';
-        if ( '' !== $image ) {
-            update_post_meta( $post_id, '_klaviyo_newsletter_image', $image );
-        } else {
-            delete_post_meta( $post_id, '_klaviyo_newsletter_image' );
-        }
-
-        // Per-post Klaviyo template override (FcRapid1923-bn2).
-        $tpl = isset( $_POST['hge_klaviyo_ov_template'] )
-            ? preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) wp_unslash( $_POST['hge_klaviyo_ov_template'] ) )
-            : '';
-        if ( '' !== $tpl ) {
-            update_post_meta( $post_id, '_klaviyo_template_id', $tpl );
-        } else {
-            delete_post_meta( $post_id, '_klaviyo_template_id' );
-        }
+        /**
+         * Extra meta-box content (since 3.0.17) — extensions add per-post fields here.
+         *
+         * @since 3.0.17
+         * @param WP_Post $post
+         */
+        do_action( 'hge_klaviyo_meta_box_after', $post );
     }
 }
 
@@ -289,68 +222,6 @@ if ( ! function_exists( 'hge_klaviyo_handle_reset_cooldown' ) ) {
 
 add_action( 'admin_notices', 'hge_klaviyo_admin_notices' );
 
-// Tier-cap suppressed-dispatch notice (since 3.0.14 / FcRapid1923-omh).
-// Shows a one-shot notice on the post-edit screen when the dispatch for
-// that post was suppressed by the Free/Core tier cap. Deletes the
-// `_hge_klaviyo_tier_suppressed` meta after the first render so the
-// notice never repeats.
-add_action( 'admin_notices', 'hge_klaviyo_tier_suppressed_notice' );
-
-if ( ! function_exists( 'hge_klaviyo_tier_suppressed_notice' ) ) {
-    function hge_klaviyo_tier_suppressed_notice() {
-        global $pagenow;
-        if ( 'post.php' !== $pagenow ) {
-            return;
-        }
-        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only check for the post being edited; non-mutating display flag.
-        $post_id = isset( $_GET['post'] ) ? (int) $_GET['post'] : 0;
-        if ( $post_id <= 0 ) {
-            return;
-        }
-        if ( ! current_user_can( 'edit_post', $post_id ) ) {
-            return;
-        }
-        $suppressed = get_post_meta( $post_id, '_hge_klaviyo_tier_suppressed', true );
-        if ( ! is_array( $suppressed ) || empty( $suppressed ) ) {
-            return;
-        }
-        delete_post_meta( $post_id, '_hge_klaviyo_tier_suppressed' );
-
-        $plan_key   = isset( $suppressed['plan'] ) ? (string) $suppressed['plan'] : 'free';
-        $plan_label = 'core' === $plan_key
-            ? __( 'Core', 'hge-automated-post-campaigns-for-klaviyo' )
-            : __( 'Free', 'hge-automated-post-campaigns-for-klaviyo' );
-        $floor      = isset( $suppressed['tier_floor_hours'] ) ? (int) $suppressed['tier_floor_hours'] : 0;
-        $floor_days = $floor > 0 ? max( 1, (int) round( $floor / 24 ) ) : 0;
-        $last       = isset( $suppressed['last_send'] ) ? (int) $suppressed['last_send'] : 0;
-        $next       = isset( $suppressed['next_allowed_at'] ) ? (int) $suppressed['next_allowed_at'] : 0;
-
-        echo '<div class="notice notice-warning is-dismissible"><p>';
-        echo wp_kses_post( sprintf(
-            /* translators: 1: plan label, 2: tier floor in days */
-            __( '<strong>Klaviyo newsletter not sent for this post.</strong> The %1$s plan caps newsletters to <strong>1 per %2$d days</strong> per rule.', 'hge-automated-post-campaigns-for-klaviyo' ),
-            esc_html( $plan_label ),
-            $floor_days
-        ) );
-        if ( $last > 0 ) {
-            echo ' ' . esc_html( sprintf(
-                /* translators: %s: human-readable time (e.g. "5 days ago") */
-                __( 'Last newsletter for this rule was sent %s.', 'hge-automated-post-campaigns-for-klaviyo' ),
-                human_time_diff( $last, time() ) . ' ' . __( 'ago', 'hge-automated-post-campaigns-for-klaviyo' )
-            ) );
-        }
-        if ( $next > time() ) {
-            echo ' ' . esc_html( sprintf(
-                /* translators: %s: human-readable time (e.g. "in 22 days") */
-                __( 'Next dispatch allowed in %s.', 'hge-automated-post-campaigns-for-klaviyo' ),
-                human_time_diff( time(), $next )
-            ) );
-        }
-        echo ' ' . esc_html__( 'Upgrade for shorter cooldowns.', 'hge-automated-post-campaigns-for-klaviyo' );
-        echo '</p></div>';
-    }
-}
-
 if ( ! function_exists( 'hge_klaviyo_admin_notices' ) ) {
     function hge_klaviyo_admin_notices() {
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display flag from a redirect after a nonced admin-post action; no DB write or auth side effect from reading this.
@@ -385,9 +256,9 @@ if ( ! function_exists( 'hge_klaviyo_register_tools_page' ) ) {
         // Admin menu slug intentionally kept as the legacy 'hge-klaviyo-newsletter'
         // even though the WP plugin folder + Text Domain were renamed for
         // wp.org / trademark compliance. The admin URL is bookmarked by
-        // existing customers, referenced by the Pro extension plugin, and
+        // existing customers, referenced by extension plugins, and
         // documented in support material. Changing the menu slug would
-        // 404 every existing bookmark and break Pro -> Free deep links —
+        // 404 every existing bookmark and break extension deep links —
         // both customer-impacting. Keep the slug stable; the rename is
         // cosmetic at the directory level only.
         add_management_page(
@@ -410,7 +281,7 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
         $settings_now  = function_exists( 'hge_klaviyo_nl_get_settings' ) ? hge_klaviyo_nl_get_settings() : array();
         $debug_enabled = ! empty( $settings_now['debug_mode'] );
 
-        // Tabs registry. Free emits "Setări" by default. Pro adds "Licență Pro" via filter.
+        // Tabs registry. "Settings" by default; extensions add tabs via the filter.
         // "Status" (former Diagnostic) appears only when debug_mode is on (Settings → Debug mode).
         $tabs = apply_filters( 'hge_klaviyo_admin_tabs', array(
             'settings' => __( 'Settings', 'hge-automated-post-campaigns-for-klaviyo' ),
@@ -418,12 +289,8 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
         if ( $debug_enabled ) {
             $tabs['diagnostic'] = __( 'Status', 'hge-automated-post-campaigns-for-klaviyo' );
         }
-        // Logs tab (Core+ — FcRapid1923-8ou): queryable dispatch history.
-        if ( function_exists( 'hge_klaviyo_active_plan' ) && in_array( hge_klaviyo_active_plan(), array( 'core', 'pro' ), true ) ) {
-            $tabs['logs'] = __( 'Logs', 'hge-automated-post-campaigns-for-klaviyo' );
-        }
 
-        // Enforce display order: Setări → Licență Pro → Logs → Status (orice tab terț apare la final).
+        // Enforce display order: Settings → License → Logs → Status (other tabs come last).
         $ordered = array();
         foreach ( array( 'settings', 'license', 'logs', 'diagnostic' ) as $known ) {
             if ( isset( $tabs[ $known ] ) ) {
@@ -460,14 +327,7 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
             return;
         }
 
-        // Logs tab (Core+ — FcRapid1923-8ou).
-        if ( 'logs' === $active_tab && function_exists( 'hge_klaviyo_nl_render_logs_tab' ) ) {
-            hge_klaviyo_nl_render_logs_tab();
-            echo '</div>';
-            return;
-        }
-
-        // Externally registered tabs (Pro: license, Pro: logs, etc.)
+        // Externally registered tabs (extensions).
         if ( ! in_array( $active_tab, array( 'diagnostic', 'settings' ), true ) ) {
             do_action( 'hge_klaviyo_render_tab_' . $active_tab );
             echo '</div>';
@@ -556,15 +416,14 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
             $wu_detail
         );
 
-        printf( '<tr><td>%s</td><td>%d / %d (' . esc_html__( 'plan', 'hge-automated-post-campaigns-for-klaviyo' ) . ': <code>%s</code>)</td></tr>',
+        printf( '<tr><td>%s</td><td>%d / %d</td></tr>',
             esc_html__( 'Configured rules', 'hge-automated-post-campaigns-for-klaviyo' ),
             count( $rules ),
-            (int) hge_klaviyo_nl_max_rules(),
-            esc_html( function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free' )
+            (int) hge_klaviyo_nl_max_rules()
         );
 
         $feed_token_resolved = function_exists( 'hge_klaviyo_nl_resolve_feed_token' ) ? hge_klaviyo_nl_resolve_feed_token() : '';
-        $any_web_feed        = hge_klaviyo_use_web_feed();
+        $any_web_feed        = true; // the feed endpoints are always available
 
         // Per-rule active-post lookup. Replaces the legacy single-transient diagnostic
         // in 2.x — each rule with Web Feed enabled has its own keyed transient.
@@ -674,7 +533,7 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
         echo '<tr><td><code>{{site}}</code></td><td>' . esc_html__( 'Site name', 'hge-automated-post-campaigns-for-klaviyo' ) . '</td></tr>';
         echo '</tbody></table>';
 
-        // Collect all tag slugs from all rules (split comma-separated for Pro)
+        // Collect all tag slugs from all rules (split comma-separated lists, if any)
         $all_slugs = array();
         foreach ( $rules as $r ) {
             $raw = (string) ( $r['tag_slug'] ?? '' );
@@ -783,7 +642,7 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
         echo '</tbody></table>';
 
         /**
-         * Action — let Pro feature modules render extra debug sections at the
+         * Action — let extensions render extra debug sections at the
          * bottom of the Status tab (e.g., webhook activity log, server response).
          * Only fired when the Status tab is rendered (i.e., debug_mode is on).
          *
@@ -929,9 +788,16 @@ if ( ! function_exists( 'hge_klaviyo_handle_save_settings' ) ) {
             'reply_to_email'     => isset( $input['reply_to_email'] )     ? (string) $input['reply_to_email']     : '',
             'min_interval_hours' => isset( $input['min_interval_hours'] ) ? (int) $input['min_interval_hours']    : 12,
             'debug_mode'         => ! empty( $input['debug_mode'] ),
+            // Since 3.0.17 — these fields were rendered since 3.0.15/3.0.16 but never
+            // reached the partial, so the stored values could not be changed.
+            'disable_background_jobs' => ! empty( $input['disable_background_jobs'] ),
+            'utm_source'              => isset( $input['utm_source'] ) ? (string) $input['utm_source'] : 'klaviyo',
+            'utm_medium'              => isset( $input['utm_medium'] ) ? (string) $input['utm_medium'] : 'email',
+            'utm_campaign_use_slug'   => ! empty( $input['utm_campaign_use_slug'] ),
+            'utm_content_use_post_id' => ! empty( $input['utm_content_use_post_id'] ),
             // tag_rules: wholesale-replaced by hge_klaviyo_nl_update_settings()
             // when present (see settings.php). Reindexed so removed cards leave
-            // no gaps; sanitiser enforces tier caps via hge_klaviyo_nl_max_rules().
+            // no gaps; sanitiser enforces hge_klaviyo_nl_max_rules().
             'tag_rules'          => isset( $input['tag_rules'] ) && is_array( $input['tag_rules'] )
                 ? array_values( $input['tag_rules'] )
                 : array(),
@@ -952,7 +818,7 @@ if ( ! function_exists( 'hge_klaviyo_handle_save_settings' ) ) {
         }
 
         /**
-         * Filter — let Pro feature modules pull their own POST keys into the partial
+         * Filter — let extensions pull their own POST keys into the partial
          * before update_settings sanitises and persists.
          *
          * @since 2.2.0
@@ -1004,7 +870,7 @@ if ( ! function_exists( 'hge_klaviyo_handle_refresh_api_cache' ) ) {
 }
 
 /**
- * Render the Setări tab — global settings table + tier-gated cards system.
+ * Render the Settings tab — global settings table + rule cards.
  *
  * Layout:
  *   1. <h2>Setări generale</h2> — API key, Feed token, Reply-to, Min interval, Debug mode
@@ -1013,52 +879,13 @@ if ( ! function_exists( 'hge_klaviyo_handle_refresh_api_cache' ) ) {
  *   4. <script type="text/template"> with blank-card HTML — cloned by inline JS
  *   5. Inline vanilla JS for add/remove/reindex (no jQuery)
  *
- * The cards' per-rule field gating mirrors hge_klaviyo_nl_rule_caps() so the
- * sanitiser silently caps client-side over-submission. Free always shows 1
- * card; Core up to 2; Pro up to 5 (see hge_klaviyo_nl_max_rules() in settings.php).
- *
  * @since 2.0.0
  * @since 3.0.0 Rewritten — cards system replaces single top-level list/template config.
  */
-if ( ! function_exists( 'hge_klaviyo_nl_render_template_select' ) ) {
-    /**
-     * Render a <select> of the customer's Klaviyo email templates (cached) plus a
-     * leading "built-in HTML" / "use default" option (value ""). Used by the
-     * Settings default-template field and the per-post override (FcRapid1923-bn2).
-     */
-    function hge_klaviyo_nl_render_template_select( $name, $selected, $builtin_label = '', $id = '' ) {
-        $templates = function_exists( 'hge_klaviyo_api_list_templates' ) ? hge_klaviyo_api_list_templates() : array();
-        if ( is_wp_error( $templates ) ) {
-            echo '<em>' . esc_html(
-                sprintf(
-                    /* translators: %s: API error message */
-                    __( 'Could not load Klaviyo templates: %s', 'hge-automated-post-campaigns-for-klaviyo' ),
-                    $templates->get_error_message()
-                )
-            ) . '</em>';
-            return;
-        }
-        echo '<select name="' . esc_attr( $name ) . '"' . ( '' !== $id ? ' id="' . esc_attr( $id ) . '"' : '' ) . '>';
-        echo '<option value="">' . esc_html( '' !== $builtin_label ? $builtin_label : __( 'Built-in HTML (default)', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</option>';
-        foreach ( (array) $templates as $t ) {
-            $tid = isset( $t['id'] ) ? (string) $t['id'] : '';
-            if ( '' === $tid ) {
-                continue;
-            }
-            $label = isset( $t['name'] ) && '' !== $t['name'] ? (string) $t['name'] : $tid;
-            echo '<option value="' . esc_attr( $tid ) . '" ' . selected( (string) $selected, $tid, false ) . '>' . esc_html( $label ) . '</option>';
-        }
-        echo '</select>';
-    }
-}
-
 if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
     function hge_klaviyo_render_settings_tab() {
         $s              = hge_klaviyo_nl_get_settings();
-        $plan           = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        $max_rules      = function_exists( 'hge_klaviyo_nl_max_rules' ) ? hge_klaviyo_nl_max_rules() : 1;
-        $caps           = function_exists( 'hge_klaviyo_nl_rule_caps' ) ? hge_klaviyo_nl_rule_caps() : array( 'max_included' => 1, 'max_excluded' => 0, 'allow_template' => false, 'allow_web_feed' => false );
-        $supports_multi = function_exists( 'hge_klaviyo_nl_supports_multi_tag_rule' ) && hge_klaviyo_nl_supports_multi_tag_rule();
+        $max_rules      = hge_klaviyo_nl_max_rules();
 
         $action_url  = admin_url( 'admin-post.php' );
         $refresh_url = wp_nonce_url(
@@ -1068,14 +895,12 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
 
         $can_query_api = '' !== $s['api_key'];
 
-        // Try fetching lists + segments + templates only if API key is present.
+        // Try fetching lists + segments only if API key is present.
         // Segments share the lists' dropdown (since 3.0.3) — Klaviyo's Campaigns
         // API accepts segment IDs alongside list IDs in audiences.included.
         $lists_data       = array();
         $segments_data    = array();
-        $templates_data   = array();
         $api_error        = '';
-        $templates_error  = '';
         $segments_error   = '';
         if ( $can_query_api && function_exists( 'hge_klaviyo_api_list_lists' ) ) {
             $lists = hge_klaviyo_api_list_lists();
@@ -1091,12 +916,6 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
                 } else {
                     $segments_data = $segments;
                 }
-            }
-            $templates = hge_klaviyo_api_list_templates();
-            if ( is_wp_error( $templates ) ) {
-                $templates_error = $templates->get_error_message();
-            } else {
-                $templates_data = $templates;
             }
         }
 
@@ -1144,14 +963,12 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
             } else {
                 $list_count    = count( $lists_data );
                 $segment_count = count( $segments_data );
-                $tpl_count     = count( $templates_data );
                 echo ' <span style="color:#666;">' . esc_html(
                     sprintf(
-                        /* translators: 1: number of lists, 2: number of segments, 3: number of templates */
-                        __( '%1$d lists, %2$d segments, %3$d templates (5 min cache)', 'hge-automated-post-campaigns-for-klaviyo' ),
+                        /* translators: 1: number of lists, 2: number of segments */
+                        __( '%1$d lists, %2$d segments', 'hge-automated-post-campaigns-for-klaviyo' ),
                         $list_count,
-                        $segment_count,
-                        $tpl_count
+                        $segment_count
                     )
                 ) . '</span>';
 
@@ -1160,14 +977,13 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
                     echo '<br><span style="color:#c00;font-size:12px;">⚠ ' . esc_html__( 'Segments:', 'hge-automated-post-campaigns-for-klaviyo' ) . ' ' . wp_kses_post( $seg_friendly ) . '</span>';
                 }
 
-                if ( $templates_error && 0 === $tpl_count ) {
-                    $tpl_friendly = hge_klaviyo_friendly_api_error( $templates_error );
-                    echo '<br><span style="color:#c00;font-size:12px;">⚠ ' . esc_html__( 'Templates:', 'hge-automated-post-campaigns-for-klaviyo' ) . ' ' . wp_kses_post( $tpl_friendly ) . '</span>';
-                }
-
-                if ( ! $templates_error && 0 === $tpl_count && $list_count > 0 ) {
-                    echo '<p class="description" style="margin-top:6px;">' . wp_kses_post( __( 'No template saved in your Klaviyo account. Create one in <a href="https://www.klaviyo.com/email-templates" target="_blank" rel="noopener">Klaviyo &rarr; Email Templates</a> (any name + Code/HTML or Drag & Drop editor), then click <strong>Reload from Klaviyo</strong>.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p>';
-                }
+                /**
+                 * Extra status lines under "Klaviyo data" (since 3.0.17).
+                 *
+                 * @since 3.0.17
+                 * @param array $s Current settings.
+                 */
+                do_action( 'hge_klaviyo_settings_api_status', $s );
             }
             echo '</td></tr>';
         }
@@ -1178,32 +994,13 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
         echo '<p class="description">' . esc_html__( 'When set, overrides the reply-to configured in Klaviyo. Leave empty to use the Klaviyo account default.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         echo '</td></tr>';
 
-        // Min interval — tier-aware helper text added since 3.0.14 (FcRapid1923-omh).
-        // The customer's value is fully editable on every tier, but the dispatcher
-        // applies a hard floor on Free + Core (the field stays editable so the
-        // value survives an upgrade — Pro will then honour whatever the customer
-        // saved here).
-        $active_plan_for_help = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        $tier_floor_hours     = function_exists( 'hge_klaviyo_nl_tier_min_interval_hours' )
-            ? (int) hge_klaviyo_nl_tier_min_interval_hours( $active_plan_for_help )
-            : 0;
+        // Min interval (per rule).
         echo '<tr><th scope="row"><label for="hge_klaviyo_interval">' . esc_html__( 'Minimum interval between sends (hours)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></th><td>';
         echo '<input type="number" id="hge_klaviyo_interval" name="hge_klaviyo[min_interval_hours]" value="' . esc_attr( (int) $s['min_interval_hours'] ) . '" min="0" max="168" step="1" class="small-text" />';
         echo '<p class="description"><strong>' . esc_html__( 'Default 12.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong> ' . esc_html__( 'Cooldown is applied per rule (per tag). Set 0 to disable.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        if ( $tier_floor_hours > 0 ) {
-            $floor_days   = (int) round( $tier_floor_hours / 24 );
-            $plan_label   = 'free' === $active_plan_for_help ? __( 'Free', 'hge-automated-post-campaigns-for-klaviyo' ) : __( 'Core', 'hge-automated-post-campaigns-for-klaviyo' );
-            echo '<p class="description" style="color:#996800;background:#fcf9e8;border-left:4px solid #dba617;padding:6px 10px;">' . wp_kses_post( sprintf(
-                /* translators: 1: plan label (Free|Core), 2: tier floor in hours, 3: tier floor in days */
-                __( '<strong>Tier limit (%1$s plan):</strong> the dispatcher enforces a minimum of <strong>%2$d hours (%3$d days)</strong> between newsletters, per rule. Values below this floor are accepted by the form (they survive an upgrade) but the dispatcher will hard-suppress dispatches that would violate the floor — the post is not deferred, it is dropped, with a one-shot notice on the post edit screen. Upgrade to Pro for unrestricted cooldown control.', 'hge-automated-post-campaigns-for-klaviyo' ),
-                $plan_label,
-                $tier_floor_hours,
-                $floor_days
-            ) ) . '</p>';
-        }
         echo '</td></tr>';
 
-        // Dynamic UTM (since 3.0.15 / FcRapid1923-5a3) — available on every plan.
+        // Dynamic UTM (since 3.0.15 / FcRapid1923-5a3).
         $utm_source      = isset( $s['utm_source'] ) ? (string) $s['utm_source'] : 'klaviyo';
         $utm_medium      = isset( $s['utm_medium'] ) ? (string) $s['utm_medium'] : 'email';
         $utm_camp_slug   = array_key_exists( 'utm_campaign_use_slug', $s ) ? (bool) $s['utm_campaign_use_slug'] : true;
@@ -1217,66 +1014,24 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
             . esc_html__( 'utm_campaign = post slug (uncheck to use a stable post-<id> token)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></p>';
         echo '<p style="margin:0 0 6px;"><label><input type="checkbox" name="hge_klaviyo[utm_content_use_post_id]" value="1" ' . checked( $utm_cont_postid, true, false ) . '> '
             . esc_html__( 'utm_content = post id (uncheck to use "newsletter")', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></p>';
-        echo '<p class="description">' . esc_html__( 'Applied to the article link in the built-in HTML newsletter. Available on all plans. Klaviyo campaign id is not yet known when the link is built, so the non-slug campaign option uses a stable per-post token.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
+        echo '<p class="description">' . esc_html__( 'Applied to the article link in the built-in HTML newsletter. Klaviyo campaign id is not yet known when the link is built, so the non-slug campaign option uses a stable per-post token.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         echo '</td></tr>';
 
-        // Auto-retry on transient API failure (since 3.0.15 / FcRapid1923-mrb) — Core+.
-        $retry_plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        $retry_max  = isset( $s['retry_max_attempts'] ) ? (int) $s['retry_max_attempts'] : 3;
-        echo '<tr><th scope="row">' . esc_html__( 'Auto-retry on API failure', 'hge-automated-post-campaigns-for-klaviyo' );
-        if ( ! in_array( $retry_plan, array( 'core', 'pro' ), true ) && function_exists( 'hge_klaviyo_upgrade_cta_html' ) ) {
-            echo wp_kses_post( hge_klaviyo_upgrade_cta_html( 'core' ) );
-        }
-        echo '</th><td>';
-        if ( in_array( $retry_plan, array( 'core', 'pro' ), true ) ) {
-            echo '<input type="number" name="hge_klaviyo[retry_max_attempts]" value="' . esc_attr( (string) max( 1, min( 5, $retry_max ) ) ) . '" min="1" max="5" step="1" class="small-text" /> ';
-            echo esc_html__( 'attempts (1–5)', 'hge-automated-post-campaigns-for-klaviyo' );
-            echo '<p class="description">' . esc_html__( 'On a transient Klaviyo API failure (HTTP 5xx / 429 rate limit / timeout) that happens before the campaign is created, the dispatch is retried with exponential backoff (+1, +5, +30 min). After the last attempt the post is marked failed. A campaign that was already created is never re-sent.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        } else {
-            echo '<p class="description">' . esc_html__( 'Automatically retries failed sends with exponential backoff. Available on Core and Pro.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        }
-        echo '</td></tr>';
-
-        // Auto-exclude unsubscribed (since 3.0.15 / FcRapid1923-8cx) — Core+.
-        $unsub_plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        echo '<tr><th scope="row">' . esc_html__( 'Exclude unsubscribed', 'hge-automated-post-campaigns-for-klaviyo' );
-        if ( ! in_array( $unsub_plan, array( 'core', 'pro' ), true ) && function_exists( 'hge_klaviyo_upgrade_cta_html' ) ) {
-            echo wp_kses_post( hge_klaviyo_upgrade_cta_html( 'core' ) );
-        }
-        echo '</th><td>';
-        if ( in_array( $unsub_plan, array( 'core', 'pro' ), true ) ) {
-            $unsub_on = ! empty( $s['auto_exclude_unsubscribed'] );
-            $unsub_id = isset( $s['unsubscribed_list_id'] ) ? (string) $s['unsubscribed_list_id'] : '';
-            echo '<label><input type="checkbox" name="hge_klaviyo[auto_exclude_unsubscribed]" value="1" ' . checked( $unsub_on, true, false ) . '> ' . esc_html__( 'Add a suppression list/segment to every campaign\'s excluded audiences', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label>';
-            echo '<p style="margin:6px 0 0;"><label style="display:inline-block;min-width:160px;">' . esc_html__( 'Suppression list/segment ID', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label> <input type="text" name="hge_klaviyo[unsubscribed_list_id]" value="' . esc_attr( $unsub_id ) . '" class="regular-text" placeholder="' . esc_attr__( 'Klaviyo list or segment ID', 'hge-automated-post-campaigns-for-klaviyo' ) . '" /></p>';
-            echo '<p class="description">' . esc_html__( 'Klaviyo already auto-suppresses unsubscribed profiles at send time. Set a suppression list/segment ID here to also exclude it explicitly from every newsletter campaign.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        } else {
-            echo '<p class="description">' . esc_html__( 'Explicitly exclude a suppression list/segment from every campaign. Available on Core and Pro.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        }
-        echo '</td></tr>';
-
-        // Reusable Klaviyo template (since 3.0.15 / FcRapid1923-bn2) — Core/Pro.
-        $tpl_plan = function_exists( 'hge_klaviyo_active_plan' ) ? hge_klaviyo_active_plan() : 'free';
-        echo '<tr><th scope="row">' . esc_html__( 'Default email template', 'hge-automated-post-campaigns-for-klaviyo' );
-        if ( ! in_array( $tpl_plan, array( 'core', 'pro' ), true ) && function_exists( 'hge_klaviyo_upgrade_cta_html' ) ) {
-            echo wp_kses_post( hge_klaviyo_upgrade_cta_html( 'core' ) );
-        }
-        echo '</th><td>';
-        if ( in_array( $tpl_plan, array( 'core', 'pro' ), true ) ) {
-            hge_klaviyo_nl_render_template_select( 'hge_klaviyo[default_template_id]', isset( $s['default_template_id'] ) ? (string) $s['default_template_id'] : '' );
-            echo '<p class="description">' . esc_html__( 'Reuse an email template you already built in Klaviyo — it is used on every send, so the plugin never creates a new template per campaign. Leave on "Built-in HTML" to keep the plugin-generated template. Each post can override this in the post editor.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        } else {
-            echo '<p class="description">' . esc_html__( 'Free uses the built-in HTML template. Core and Pro can reuse their own Klaviyo templates instead of generating one per send.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        }
-        echo '</td></tr>';
+        /**
+         * Extra rows in the General settings table (since 3.0.17).
+         *
+         * @since 3.0.17
+         * @param array $s Current settings.
+         */
+        do_action( 'hge_klaviyo_settings_rows', $s );
 
         // Debug mode
         echo '<tr><th scope="row">' . esc_html__( 'Debug mode', 'hge-automated-post-campaigns-for-klaviyo' ) . '</th><td>';
-        echo '<label><input type="checkbox" name="hge_klaviyo[debug_mode]" value="1" ' . checked( ! empty( $s['debug_mode'] ), true, false ) . '> ' . wp_kses_post( __( 'Enable the <strong>Status</strong> tab, show internal credentials (Feed token, Pro webhook secret) in the admin UI, and write detailed entries to <strong>WooCommerce → Status → Logs</strong> (source <code>hge-klaviyo</code>).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</label>';
+        echo '<label><input type="checkbox" name="hge_klaviyo[debug_mode]" value="1" ' . checked( ! empty( $s['debug_mode'] ), true, false ) . '> ' . wp_kses_post( __( 'Enable the <strong>Status</strong> tab, show internal credentials (Feed token, extension webhook secrets) in the admin UI, and write detailed entries to <strong>WooCommerce → Status → Logs</strong> (source <code>hge-klaviyo</code>).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</label>';
         echo '<p class="description">' . esc_html__( 'Leave off in production. Turn on when you need to inspect the webhook / dispatch / API response flow, copy the auto-generated Feed token / webhook secret into an external system, or trace a delivery issue end-to-end. ERROR and WARNING entries are always written regardless of this setting.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         echo '</td></tr>';
 
-        // Kill switch — background jobs (since 3.0.16 / FcRapid1923-lxe, every plan)
+        // Kill switch — background jobs (since 3.0.16 / FcRapid1923-lxe)
         echo '<tr><th scope="row">' . esc_html__( 'Background jobs', 'hge-automated-post-campaigns-for-klaviyo' ) . '</th><td>';
         if ( defined( 'HGE_KLAVIYO_NL_DISABLE_BACKGROUND' ) && HGE_KLAVIYO_NL_DISABLE_BACKGROUND ) {
             echo '<p class="description"><strong>' . esc_html__( 'Disabled by the HGE_KLAVIYO_NL_DISABLE_BACKGROUND constant in wp-config.php (host-level override).', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong></p>';
@@ -1293,26 +1048,11 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
         $rules     = is_array( $s['tag_rules'] ?? null ) ? $s['tag_rules'] : array();
         $rule_count = count( $rules );
 
-        $plan_label = ( 'pro' === $plan )
-            ? __( 'PRO', 'hge-automated-post-campaigns-for-klaviyo' )
-            : ( ( 'core' === $plan ) ? __( 'CORE', 'hge-automated-post-campaigns-for-klaviyo' ) : __( 'FREE', 'hge-automated-post-campaigns-for-klaviyo' ) );
-
         echo '<h2 style="margin-top:24px;">' . esc_html__( 'Newsletter rules', 'hge-automated-post-campaigns-for-klaviyo' ) . '</h2>';
-        echo '<p class="description" style="max-width:780px;">' . wp_kses_post( __( 'Each rule maps a post <strong>tag</strong> to a configuration: <em>recipient list(s)</em>, <em>excluded list(s)</em> (Core+), <em>Klaviyo template</em> (Pro) and <em>Web Feed mode</em> (Pro). When a post is published, the plugin matches the first rule whose tag is present on the post (card order = priority) and dispatches using that rule. Cooldown is applied separately per rule (per tag).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p>';
-        echo '<p class="description" style="max-width:780px;"><strong>' . esc_html__( 'Current plan:', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong> ' . esc_html( $plan_label ) . ' — ' . esc_html(
-            sprintf(
-                /* translators: %d is the maximum number of rules */
-                _n( 'max %d rule', 'max %d rules', $max_rules, 'hge-automated-post-campaigns-for-klaviyo' ),
-                $max_rules
-            )
-        ) . '.';
-        if ( 'pro' !== $plan ) {
-            echo ' ' . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'free' === $plan ? 'core' : 'pro' ) );
-        }
-        echo '</p>';
+        echo '<p class="description" style="max-width:780px;">' . wp_kses_post( __( 'Each rule maps a post <strong>tag</strong> to the Klaviyo <em>lists or segments</em> that receive the campaign, plus optional <em>excluded</em> lists or segments. When a post is published, the plugin matches the first rule whose tag is present on the post (card order = priority) and dispatches using that rule. Cooldown is applied separately per rule (per tag).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p>';
 
         if ( ! $can_query_api ) {
-            echo '<div class="notice notice-warning inline" style="margin:8px 0;"><p>' . wp_kses_post( __( 'Save the <strong>Klaviyo API Key</strong> above first so that lists and templates can be loaded into the rule cards.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p></div>';
+            echo '<div class="notice notice-warning inline" style="margin:8px 0;"><p>' . wp_kses_post( __( 'Save the <strong>Klaviyo API Key</strong> above first so that lists and segments can be loaded into the rule cards.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p></div>';
         } elseif ( $api_error ) {
             echo '<div class="notice notice-error inline" style="margin:8px 0;"><p>' . esc_html__( 'Could not load lists from Klaviyo:', 'hge-automated-post-campaigns-for-klaviyo' ) . ' ' . wp_kses_post( hge_klaviyo_friendly_api_error( $api_error ) ) . '</p></div>';
         }
@@ -1323,7 +1063,7 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
             $rules = array( hge_klaviyo_nl_default_rule() );
         }
         foreach ( $rules as $idx => $rule ) {
-            hge_klaviyo_render_rule_card( (int) $idx, $rule, $lists_data, $segments_data, $templates_data, $caps, $supports_multi, $plan );
+            hge_klaviyo_render_rule_card( (int) $idx, $rule, $lists_data, $segments_data );
         }
         echo '</div>';
 
@@ -1331,23 +1071,13 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
         echo '<p style="margin:8px 0 0 0;">';
         echo '<button type="button" id="hge-klaviyo-add-rule" class="button"' . ( $can_add ? '' : ' disabled' ) . '>' . esc_html__( 'Add rule', 'hge-automated-post-campaigns-for-klaviyo' ) . '</button>';
         if ( ! $can_add ) {
-            echo ' <span class="description">' . wp_kses_post(
+            echo ' <span class="description">' . esc_html(
                 sprintf(
-                    /* translators: 1: plan label (FREE / CORE / PRO), 2: rule count */
-                    _n(
-                        'You have reached the plan limit for <strong>%1$s</strong> (%2$d rule).',
-                        'You have reached the plan limit for <strong>%1$s</strong> (%2$d rules).',
-                        $max_rules,
-                        'hge-automated-post-campaigns-for-klaviyo'
-                    ),
-                    esc_html( $plan_label ),
+                    /* translators: %d: maximum number of rules */
+                    __( 'Maximum %d rules.', 'hge-automated-post-campaigns-for-klaviyo' ),
                     (int) $max_rules
                 )
-            );
-            if ( 'pro' !== $plan ) {
-                echo ' ' . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'free' === $plan ? 'core' : 'pro' ) );
-            }
-            echo '</span>';
+            ) . '</span>';
         }
         echo '</p>';
 
@@ -1357,7 +1087,7 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
         // sequences can appear, so embedding is safe.
         $blank_rule = hge_klaviyo_nl_default_rule();
         ob_start();
-        hge_klaviyo_render_rule_card( 0, $blank_rule, $lists_data, $segments_data, $templates_data, $caps, $supports_multi, $plan, true );
+        hge_klaviyo_render_rule_card( 0, $blank_rule, $lists_data, $segments_data, true );
         $blank_html = ob_get_clean();
 
         // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $blank_html is the output of hge_klaviyo_render_rule_card() which builds pre-escaped HTML internally (esc_attr + esc_html on all dynamic values).
@@ -1519,237 +1249,9 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
                 }
             });
 
-            // -------------------------------------------------------------
-            // Template combobox (since 3.0.10) — supersedes the v3.0.7
-            // search-input + <select> pair.
-            //
-            // Each rule card renders a `.hge-tpl-combo` wrapper with:
-            //   - visible <input class="hge-tpl-combo-input" role="combobox">
-            //   - <button class="hge-tpl-clear">×</button>
-            //   - hidden <input> (the form-submit carrier; same name as the
-            //     v3.0.0 <select>, so sanitizer + DB shape unchanged)
-            //   - <ul role="listbox"> with <li role="option" data-value …>
-            //   - count badge to the right of the wrapper
-            //
-            // Behaviour: focus opens listbox; typing filters by substring
-            // (data-name, lowercased); click / Enter on a highlighted option
-            // selects it (writes name → visible input, id → hidden input);
-            // click-outside / Esc / Tab closes; × clears selection.
-            // -------------------------------------------------------------
-            var I18N = {
-                tpl_one:        <?php echo wp_json_encode( __( 'template', 'hge-automated-post-campaigns-for-klaviyo' ) ); ?>,
-                tpl_many:       <?php echo wp_json_encode( __( 'templates', 'hge-automated-post-campaigns-for-klaviyo' ) ); ?>,
-                showing:        <?php echo wp_json_encode( __( 'Showing', 'hge-automated-post-campaigns-for-klaviyo' ) ); ?>,
-                none_match:     <?php echo wp_json_encode( __( 'No template matches that search.', 'hge-automated-post-campaigns-for-klaviyo' ) ); ?>
-            };
-
-            function tplComboParts( anchorEl ) {
-                // Resolve the combobox parts from any element inside the wrapper.
-                var wrapper = anchorEl.closest ? anchorEl.closest('.hge-tpl-combo') : null;
-                if ( ! wrapper ) { return null; }
-                return {
-                    wrapper: wrapper,
-                    input:   wrapper.querySelector('.hge-tpl-combo-input'),
-                    clear:   wrapper.querySelector('.hge-tpl-clear'),
-                    hidden:  wrapper.querySelector('input[type="hidden"]'),
-                    list:    wrapper.querySelector('.hge-tpl-options'),
-                    items:   wrapper.querySelectorAll('.hge-tpl-options li'),
-                    count:   document.getElementById( wrapper.querySelector('.hge-tpl-combo-input').getAttribute('data-count') )
-                };
-            }
-
-            function tplFilter( parts ) {
-                var term = (parts.input.value || '').toLowerCase().trim();
-                // Treat the visible name as a non-search if it equals the
-                // currently-selected option's name (i.e., user hasn't started
-                // typing fresh after open) — show full list.
-                var selectedName = '';
-                parts.items.forEach(function(li){
-                    if ( li.getAttribute('aria-selected') === 'true' ) {
-                        selectedName = (li.getAttribute('data-name') || '').toLowerCase();
-                    }
-                });
-                if ( term === selectedName ) { term = ''; }
-
-                var shown = 0, total = 0;
-                parts.items.forEach(function(li){
-                    var name = li.getAttribute('data-name') || '';
-                    var isPlaceholder = ( '' === li.getAttribute('data-value') );
-                    if ( isPlaceholder ) {
-                        li.hidden = false; // sentinel always visible
-                        return;
-                    }
-                    total++;
-                    var match = ( '' === term ) || name.indexOf(term) !== -1;
-                    li.hidden = ! match;
-                    if ( match ) { shown++; }
-                });
-                // No-results row
-                var noRes = parts.list.querySelector('.hge-tpl-no-results');
-                if ( '' !== term && 0 === shown ) {
-                    if ( ! noRes ) {
-                        noRes = document.createElement('li');
-                        noRes.className = 'hge-tpl-no-results';
-                        noRes.setAttribute('aria-hidden', 'true');
-                        noRes.style.cssText = 'padding:8px 10px;color:#888;font-style:italic;';
-                        noRes.textContent = I18N.none_match;
-                        parts.list.appendChild(noRes);
-                    }
-                } else if ( noRes ) {
-                    noRes.remove();
-                }
-                // Count badge
-                if ( parts.count ) {
-                    if ( '' === term ) {
-                        parts.count.textContent = total + ' ' + (total === 1 ? I18N.tpl_one : I18N.tpl_many);
-                    } else {
-                        parts.count.textContent = I18N.showing + ' ' + shown + ' / ' + total;
-                    }
-                }
-            }
-
-            function tplOpenList( parts ) {
-                parts.list.hidden = false;
-                parts.input.setAttribute('aria-expanded', 'true');
-                tplFilter( parts );
-            }
-
-            function tplCloseList( parts ) {
-                parts.list.hidden = true;
-                parts.input.setAttribute('aria-expanded', 'false');
-                // Restore selected option label into the visible input so the
-                // user always sees what is currently selected — including the
-                // sentinel "use built-in" choice. The hidden input drives the
-                // form submit (empty string for the sentinel).
-                var selectedLi = parts.list.querySelector('li[aria-selected="true"]');
-                if ( selectedLi ) {
-                    parts.input.value = selectedLi.firstChild ? selectedLi.firstChild.textContent.trim() : '';
-                }
-            }
-
-            function tplSelectItem( parts, li ) {
-                if ( ! li ) { return; }
-                parts.items.forEach(function(x){ x.setAttribute('aria-selected', 'false'); });
-                li.setAttribute('aria-selected', 'true');
-                parts.hidden.value = li.getAttribute('data-value') || '';
-                // Visible input always shows the option label (sentinel
-                // included) so the user sees confirmation of their choice.
-                // First child node is the text label (before any <small>).
-                parts.input.value = li.firstChild ? li.firstChild.textContent.trim() : '';
-                tplCloseList( parts );
-            }
-
-            function tplHighlightedIndex( parts ) {
-                var visible = Array.prototype.filter.call(parts.items, function(li){ return ! li.hidden; });
-                for ( var i = 0; i < visible.length; i++ ) {
-                    if ( visible[i].classList.contains('hge-tpl-active') ) { return { idx: i, list: visible }; }
-                }
-                return { idx: -1, list: visible };
-            }
-
-            function tplMoveHighlight( parts, delta ) {
-                var state = tplHighlightedIndex( parts );
-                if ( state.list.length === 0 ) { return; }
-                var next = state.idx + delta;
-                if ( next < 0 ) { next = state.list.length - 1; }
-                if ( next >= state.list.length ) { next = 0; }
-                state.list.forEach(function(li){ li.classList.remove('hge-tpl-active'); li.style.background = ''; });
-                state.list[ next ].classList.add('hge-tpl-active');
-                state.list[ next ].style.background = '#e7f2fb';
-                state.list[ next ].scrollIntoView({ block: 'nearest' });
-            }
-
-            container.addEventListener('focusin', function(ev){
-                var t = ev.target;
-                if ( t && t.classList && t.classList.contains('hge-tpl-combo-input') ) {
-                    var parts = tplComboParts( t );
-                    if ( parts ) {
-                        tplOpenList( parts );
-                        // Pre-select the visible text so the user can type
-                        // straight away to filter, without having to clear
-                        // the displayed selection by hand.
-                        try { t.select(); } catch ( e ) {}
-                    }
-                }
-            });
-
-            container.addEventListener('input', function(ev){
-                var t = ev.target;
-                if ( t && t.classList && t.classList.contains('hge-tpl-combo-input') ) {
-                    var parts = tplComboParts( t );
-                    if ( parts ) { tplOpenList( parts ); }
-                }
-            });
-
-            container.addEventListener('keydown', function(ev){
-                var t = ev.target;
-                if ( ! t || ! t.classList || ! t.classList.contains('hge-tpl-combo-input') ) { return; }
-                var parts = tplComboParts( t );
-                if ( ! parts ) { return; }
-                if ( ev.key === 'ArrowDown' ) { ev.preventDefault(); tplOpenList(parts); tplMoveHighlight(parts, 1); }
-                else if ( ev.key === 'ArrowUp' ) { ev.preventDefault(); tplMoveHighlight(parts, -1); }
-                else if ( ev.key === 'Enter' ) {
-                    ev.preventDefault();
-                    var active = parts.list.querySelector('.hge-tpl-active') || parts.list.querySelector('li:not([hidden])');
-                    if ( active && active.classList.contains('hge-tpl-no-results') ) { active = null; }
-                    if ( active ) { tplSelectItem( parts, active ); }
-                }
-                else if ( ev.key === 'Escape' ) { tplCloseList(parts); }
-                else if ( ev.key === 'Home' ) {
-                    var visible = parts.list.querySelectorAll('li:not([hidden])');
-                    if ( visible.length ) { visible.forEach(function(li){li.classList.remove('hge-tpl-active');li.style.background='';}); visible[0].classList.add('hge-tpl-active'); visible[0].style.background='#e7f2fb'; }
-                }
-                else if ( ev.key === 'End' ) {
-                    var visible2 = parts.list.querySelectorAll('li:not([hidden])');
-                    if ( visible2.length ) { visible2.forEach(function(li){li.classList.remove('hge-tpl-active');li.style.background='';}); visible2[ visible2.length - 1 ].classList.add('hge-tpl-active'); visible2[ visible2.length - 1 ].style.background='#e7f2fb'; }
-                }
-            });
-
-            container.addEventListener('click', function(ev){
-                var t = ev.target;
-                // Clear (×) button
-                if ( t && t.classList && t.classList.contains('hge-tpl-clear') ) {
-                    ev.preventDefault();
-                    var parts = tplComboParts( t );
-                    if ( parts ) {
-                        var sentinel = parts.list.querySelector('li[data-value=""]');
-                        tplSelectItem( parts, sentinel );
-                        parts.input.focus();
-                    }
-                    return;
-                }
-                // Option click
-                var li = t && t.closest ? t.closest('.hge-tpl-options li[role="option"]') : null;
-                if ( li ) {
-                    var parts2 = tplComboParts( li );
-                    if ( parts2 ) { tplSelectItem( parts2, li ); }
-                }
-            });
-
-            // Click outside any combobox closes all open lists.
-            document.addEventListener('mousedown', function(ev){
-                container.querySelectorAll('.hge-tpl-combo').forEach(function(wrapper){
-                    if ( ! wrapper.contains(ev.target) ) {
-                        var input = wrapper.querySelector('.hge-tpl-combo-input');
-                        var list  = wrapper.querySelector('.hge-tpl-options');
-                        if ( list && ! list.hidden ) {
-                            list.hidden = true;
-                            if ( input ) { input.setAttribute('aria-expanded', 'false'); }
-                        }
-                    }
-                });
-            });
-
             // Initial state — ensure add button reflects current count
             updateAddButton();
             applyCrossExcludeAll();
-            // Prime each combobox's count badge using the same filter path that
-            // runs on input — guarantees the idle "N templates" message uses
-            // the same formatter as the active "Showing X / Y" message.
-            container.querySelectorAll('.hge-tpl-combo').forEach(function(wrapper){
-                var parts = tplComboParts( wrapper );
-                if ( parts ) { tplFilter( parts ); }
-            });
         })();
         </script>
         <?php
@@ -1764,7 +1266,7 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
         hge_klaviyo_render_wf_quickstart_modal();
 
         /**
-         * Action — let Pro feature modules render extra settings sections inside
+         * Action — let extensions render extra settings sections inside
          * the same form, just before the submit button.
          *
          * @since 2.2.0
@@ -2021,10 +1523,6 @@ HTML;
  *   $rule           — the rule dict (or default skeleton for blank template)
  *   $lists_data     — Klaviyo lists from API
  *   $segments_data  — Klaviyo segments from API (since 3.0.3)
- *   $templates_data — Klaviyo templates from API
- *   $caps           — per-rule caps (max_included, max_excluded, allow_template, allow_web_feed)
- *   $supports_multi — true on Pro plan (comma-separated tag_slug)
- *   $plan           — 'free' | 'core' | 'pro'
  *   $is_template    — when true, render as blank-template stub (no selected values)
  *
  * Lists and segments share the same <select> dropdowns via <optgroup> so the
@@ -2035,14 +1533,11 @@ HTML;
  * @since 3.0.3 Accepts $segments_data and emits an optgroup-grouped select.
  */
 if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
-    function hge_klaviyo_render_rule_card( $idx, $rule, $lists_data, $segments_data, $templates_data, $caps, $supports_multi, $plan, $is_template = false ) {
+    function hge_klaviyo_render_rule_card( $idx, $rule, $lists_data, $segments_data, $is_template = false ) {
         $name_prefix = 'hge_klaviyo[tag_rules][' . (int) $idx . ']';
         $id_prefix   = 'hge-rule-' . (int) $idx . '-';
 
-        $included_disabled = empty( $lists_data );
-        $excluded_allowed  = $caps['max_excluded'] > 0;
-        $template_allowed  = (bool) $caps['allow_template'];
-        $web_feed_allowed  = (bool) $caps['allow_web_feed'];
+        $included_disabled = empty( $lists_data ) && empty( $segments_data );
 
         $rule = array_merge( hge_klaviyo_nl_default_rule(), is_array( $rule ) ? $rule : array() );
         if ( $is_template ) {
@@ -2061,27 +1556,23 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
 
         // tag_slug
         $slug_id    = $id_prefix . 'slug';
-        $slug_label = $supports_multi
-            ? __( 'Trigger tag(s)', 'hge-automated-post-campaigns-for-klaviyo' )
-            : __( 'Trigger tag', 'hge-automated-post-campaigns-for-klaviyo' );
+        $slug_label = __( 'Trigger tag', 'hge-automated-post-campaigns-for-klaviyo' );
         echo '<tr><th scope="row" style="width:200px;"><label for="' . esc_attr( $slug_id ) . '">' . esc_html( $slug_label ) . '</label></th><td>';
         echo '<input type="text" id="' . esc_attr( $slug_id ) . '" name="' . esc_attr( $name_prefix ) . '[tag_slug]" value="' . esc_attr( $rule['tag_slug'] ) . '" class="regular-text" placeholder="newsletter" />';
-        if ( $supports_multi ) {
-            echo '<p class="description">' . wp_kses_post( __( 'WordPress tag slug that triggers this rule. <strong>Pro:</strong> multiple comma-separated tags, e.g. <code>news,promo,events</code> (any present tag fires the rule — OR semantics).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p>';
-        } else {
-            echo '<p class="description">' . wp_kses_post( __( 'WordPress tag slug that triggers this rule. Ex: <code>newsletter</code>.', 'hge-automated-post-campaigns-for-klaviyo' ) );
-            if ( 'free' === $plan ) {
-                echo ' ' . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'pro' ) ) . ' ' . esc_html__( 'for multi-tag (comma-separated).', 'hge-automated-post-campaigns-for-klaviyo' );
-            }
-            echo '</p>';
-        }
+        echo '<p class="description">' . wp_kses_post( __( 'WordPress tag slug that triggers this rule. Ex: <code>newsletter</code>.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p>';
+        /**
+         * Extra content under the trigger-tag field (since 3.0.17).
+         *
+         * @since 3.0.17
+         */
+        do_action( 'hge_klaviyo_rule_card_tag_help', $idx, $rule );
         echo '</td></tr>';
 
         // Helper closure: render <optgroup>-grouped <option> list for audiences.
         // Lists + segments share the same select; selected values come from the
         // single $rule key (included_list_ids / excluded_list_ids — name kept
         // for backward-compat, value space now includes segment IDs too).
-        $render_audience_options = static function ( $selected_ids ) use ( $lists_data, $segments_data, $plan ) {
+        $render_audience_options = static function ( $selected_ids ) use ( $lists_data, $segments_data ) {
             $selected_ids = array_map( 'strval', (array) $selected_ids );
             $out          = '';
             if ( ! empty( $lists_data ) ) {
@@ -2096,13 +1587,7 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
                 }
                 $out .= '</optgroup>';
             }
-            // Dynamic segments are a Pro feature (`dynamic_segments` in the
-            // Pro tier-manager registry). Hide the Segments optgroup entirely
-            // on Free + Core so the dropdown can't be used to pick segments
-            // that the Pro module wouldn't accept anyway. Selected segment
-            // IDs from a license-downgrade scenario are surfaced as a warning
-            // line elsewhere — they're not silently kept in the dropdown.
-            if ( 'pro' === $plan && ! empty( $segments_data ) ) {
+            if ( ! empty( $segments_data ) ) {
                 $out .= '<optgroup label="' . esc_attr__( 'Segments', 'hge-automated-post-campaigns-for-klaviyo' ) . '">';
                 foreach ( $segments_data as $seg ) {
                     $sel   = in_array( (string) $seg['id'], $selected_ids, true ) ? ' selected' : '';
@@ -2119,34 +1604,21 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
 
         // included_list_ids
         $inc_id   = $id_prefix . 'included';
-        $inc_mult = $caps['max_included'] > 1;
         echo '<tr><th scope="row"><label for="' . esc_attr( $inc_id ) . '">' . esc_html__( 'Recipient list(s)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></th><td>';
         if ( $included_disabled ) {
             echo '<em>' . esc_html__( 'Save the API Key to load the lists.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</em>';
         } else {
             echo '<select id="' . esc_attr( $inc_id ) . '" name="' . esc_attr( $name_prefix ) . '[included_list_ids][]"'
-                . ( $inc_mult ? ' multiple size="5"' : '' )
+                . ' multiple size="5"'
                 . ' class="hge-audience-select" data-audience-role="included" data-card-idx="' . esc_attr( $idx ) . '"'
                 . ' style="min-width:340px;">';
-            if ( ! $inc_mult ) {
-                echo '<option value="">— ' . esc_html__( 'choose a list or segment', 'hge-automated-post-campaigns-for-klaviyo' ) . ' —</option>';
-            }
             // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- closure builds pre-escaped <option> markup (esc_attr + esc_html on every dynamic value).
             echo $render_audience_options( $rule['included_list_ids'] );
             echo '</select>';
         }
-        echo '<p class="description">' . wp_kses_post(
-            sprintf(
-                /* translators: %d is the maximum number of lists per rule */
-                _n( 'Max <strong>%d</strong> list per rule.', 'Max <strong>%d</strong> lists or segments per rule.', $caps['max_included'], 'hge-automated-post-campaigns-for-klaviyo' ),
-                (int) $caps['max_included']
-            )
-        );
-        if ( $inc_mult && ! $included_disabled ) {
+        echo '<p class="description">' . esc_html__( 'Klaviyo limit: included + excluded ≤ 15 lists or segments per rule.', 'hge-automated-post-campaigns-for-klaviyo' );
+        if ( ! $included_disabled ) {
             echo ' ' . esc_html__( 'Hold Ctrl (Windows) / Cmd (Mac) and click to add or remove items in the multi-select.', 'hge-automated-post-campaigns-for-klaviyo' );
-        }
-        if ( 'pro' !== $plan ) {
-            echo ' ' . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'pro' ) ) . ' ' . esc_html__( 'for up to 15 lists/segments per rule.', 'hge-automated-post-campaigns-for-klaviyo' );
         }
         echo '</p>';
         echo '</td></tr>';
@@ -2154,9 +1626,7 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
         // excluded_list_ids
         $exc_id = $id_prefix . 'excluded';
         echo '<tr><th scope="row"><label for="' . esc_attr( $exc_id ) . '">' . esc_html__( 'Excluded list(s)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></th><td>';
-        if ( ! $excluded_allowed ) {
-            echo '<em>—</em> <span class="description">' . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'core' ) ) . ' ' . esc_html__( 'to be able to exclude lists from the audience.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span>';
-        } elseif ( $included_disabled ) {
+        if ( $included_disabled ) {
             echo '<em>' . esc_html__( 'Save the API Key to load the lists.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</em>';
         } else {
             echo '<select id="' . esc_attr( $exc_id ) . '" name="' . esc_attr( $name_prefix ) . '[excluded_list_ids][]"'
@@ -2166,157 +1636,35 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
             // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- closure builds pre-escaped <option> markup (esc_attr + esc_html on every dynamic value).
             echo $render_audience_options( $rule['excluded_list_ids'] );
             echo '</select>';
-            echo '<p class="description">' . wp_kses_post(
-                sprintf(
-                    /* translators: %d is the maximum number of excluded lists per rule */
-                    _n( 'Max <strong>%d</strong> excluded list.', 'Max <strong>%d</strong> excluded lists or segments.', $caps['max_excluded'], 'hge-automated-post-campaigns-for-klaviyo' ),
-                    (int) $caps['max_excluded']
-                )
-            ) . ' ' . esc_html__( 'Klaviyo limit: included + excluded ≤ 15.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
+            echo '<p class="description">' . esc_html__( 'Klaviyo limit: included + excluded ≤ 15.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         }
         echo '</td></tr>';
 
-        // template_id (Pro only — Core / Free hidden + locked to '')
-        $tpl_id = $id_prefix . 'template';
-        echo '<tr><th scope="row"><label for="' . esc_attr( $tpl_id ) . '">' . esc_html__( 'Klaviyo template', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></th><td>';
-        if ( ! $template_allowed ) {
-            echo '<em>' . esc_html__( 'Built-in HTML template', 'hge-automated-post-campaigns-for-klaviyo' ) . '</em> <span class="description">' . wp_kses_post( hge_klaviyo_upgrade_cta_html( 'pro' ) ) . ' ' . esc_html__( 'to pick a template from your Klaviyo account.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span>';
-            // Keep an existing saved value (backward-compat for tier downgrades)
-            if ( ! empty( $rule['template_id'] ) ) {
-                echo '<input type="hidden" name="' . esc_attr( $name_prefix ) . '[template_id]" value="' . esc_attr( $rule['template_id'] ) . '">';
-            }
-        } else {
-            // Combobox component (since 3.0.10) — supersedes the v3.0.7 search-
-            // input + <select> pair. Single visible <input> doubles as search +
-            // selection display; a hidden <input> carries the actual template_id
-            // through form submit (same name as the prior <select>, so sanitizer
-            // + DB shape are unchanged).
-            //
-            // Markup contract:
-            //   <div class="hge-tpl-combo" data-card-idx="N">
-            //     <input type="text" id="{tpl_id}" role="combobox" aria-controls="{tpl_list_id}" …>
-            //     <button class="hge-tpl-clear" …>×</button>
-            //     <input type="hidden" name="hge_klaviyo[tag_rules][N][template_id]" value="{id}">
-            //     <ul id="{tpl_list_id}" role="listbox" hidden>
-            //       <li role="option" data-value="{id}" data-name="{lowercased}">{name}</li>
-            //     </ul>
-            //     <span class="hge-tpl-count">…</span>
-            //   </div>
-            //
-            // Keyboard contract: focus opens list; ↓ ↑ navigate (Home/End jump
-            // to extremes); Enter selects highlighted; Esc closes; Tab closes
-            // and submits naturally; click-outside closes.
-            $tpl_list_id   = $id_prefix . 'template-list';
-            $tpl_count_id  = $id_prefix . 'template-count';
-            $tpl_total     = count( $templates_data );
-            $selected_id   = (string) $rule['template_id'];
-            $builtin_label = '— ' . __( 'use the built-in HTML template', 'hge-automated-post-campaigns-for-klaviyo' ) . ' —';
-            // The visible input always displays the current selection's label
-            // (template name OR the built-in sentinel) so the user sees what
-            // they picked. Empty template_id → show the sentinel label.
-            $selected_name = $builtin_label;
-            foreach ( $templates_data as $tpl ) {
-                if ( '' !== $selected_id && $selected_id === $tpl['id'] ) {
-                    $selected_name = (string) $tpl['name'];
-                    break;
-                }
-            }
+        /**
+         * Extra rows in a rule card (since 3.0.17) — extensions add per-rule fields
+         * here. Field names must follow the card naming contract
+         * ($name_prefix . '[key]', ids starting with $id_prefix) so the card
+         * add / remove JS can renumber them.
+         *
+         * @since 3.0.17
+         * @param int    $idx         Card index.
+         * @param array  $rule        Rule values (defaults when $is_template).
+         * @param string $name_prefix e.g. hge_klaviyo[tag_rules][0]
+         * @param string $id_prefix   e.g. hge-rule-0-
+         * @param bool   $is_template True for the blank card used by "Add rule".
+         */
+        do_action( 'hge_klaviyo_rule_card_rows', $idx, $rule, $name_prefix, $id_prefix, $is_template );
 
-            echo '<div class="hge-tpl-combo" style="position:relative;display:inline-block;min-width:340px;">';
-
-            // Visible input — search + selected display
-            echo '<input type="text" id="' . esc_attr( $tpl_id ) . '"'
-                . ' class="hge-tpl-combo-input regular-text" autocomplete="off"'
-                . ' role="combobox" aria-autocomplete="list" aria-expanded="false"'
-                . ' aria-controls="' . esc_attr( $tpl_list_id ) . '"'
-                . ' data-list="' . esc_attr( $tpl_list_id ) . '"'
-                . ' data-count="' . esc_attr( $tpl_count_id ) . '"'
-                . ' placeholder="' . esc_attr__( 'Choose or search a Klaviyo template…', 'hge-automated-post-campaigns-for-klaviyo' ) . '"'
-                . ' value="' . esc_attr( $selected_name ) . '"'
-                . ' style="min-width:340px;padding-right:28px;" />';
-
-            // Clear (×) button — visible only when something is selected; CSS
-            // handles the empty-input case via :placeholder-shown / fallback.
-            echo '<button type="button" class="hge-tpl-clear" aria-label="' . esc_attr__( 'Clear template selection', 'hge-automated-post-campaigns-for-klaviyo' ) . '"'
-                . ' style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;font-size:18px;color:#888;cursor:pointer;padding:0 4px;">✕</button>';
-
-            // Hidden field — what actually submits. Same name as the v3.0.0 <select>.
-            echo '<input type="hidden" name="' . esc_attr( $name_prefix ) . '[template_id]" value="' . esc_attr( $selected_id ) . '" data-default-label="' . esc_attr( $builtin_label ) . '" />';
-
-            // Dropdown options list
-            echo '<ul id="' . esc_attr( $tpl_list_id ) . '" class="hge-tpl-options" role="listbox" hidden'
-                . ' style="position:absolute;top:100%;left:0;right:0;margin:2px 0 0;padding:0;list-style:none;background:#fff;border:1px solid #c3c4c7;border-radius:3px;max-height:260px;overflow:auto;z-index:5;box-shadow:0 4px 12px rgba(0,0,0,0.08);">';
-            // First "use built-in" sentinel option — value="" so clearing selection still submits a valid empty template_id.
-            // data-name carries the lowercased sentinel label so the filter's
-            // "selectedName matches current term" branch in tplFilter() works
-            // when the sentinel is the active selection.
-            $is_default = ( '' === $selected_id );
-            echo '<li role="option" data-value="" data-name="' . esc_attr( strtolower( $builtin_label ) ) . '" aria-selected="' . ( $is_default ? 'true' : 'false' ) . '"'
-                . ' style="padding:6px 10px;cursor:pointer;color:#666;font-style:italic;">'
-                . esc_html( $builtin_label )
-                . '</li>';
-            foreach ( $templates_data as $tpl ) {
-                $is_sel  = ( $selected_id === $tpl['id'] );
-                $editor  = isset( $tpl['editor_type'] ) ? $tpl['editor_type'] : '';
-                echo '<li role="option" data-value="' . esc_attr( $tpl['id'] ) . '"'
-                    . ' data-name="' . esc_attr( strtolower( $tpl['name'] ) ) . '"'
-                    . ' aria-selected="' . ( $is_sel ? 'true' : 'false' ) . '"'
-                    . ' style="padding:6px 10px;cursor:pointer;">'
-                    . esc_html( $tpl['name'] )
-                    . ( $editor ? ' <small style="color:#888;">(' . esc_html( $editor ) . ')</small>' : '' )
-                    . '</li>';
-            }
-            echo '</ul>';
-
-            echo '</div>'; // .hge-tpl-combo
-
-            echo ' <span id="' . esc_attr( $tpl_count_id ) . '" class="hge-tpl-count description" style="margin-left:8px;color:#666;">' . esc_html(
-                sprintf(
-                    /* translators: %d is the number of Klaviyo templates */
-                    _n( '%d template', '%d templates', $tpl_total, 'hge-automated-post-campaigns-for-klaviyo' ),
-                    $tpl_total
-                )
-            ) . '</span>';
-            // The "Quick start" trigger (since 3.0.9) replaces the prior single
-            // help line about {{ web_feeds.NAME.items.0.* }}. The full Jinja
-            // reference, starter HTML and step-by-step Web Feed setup all live
-            // in the modal opened from the Web Feed row below — much friendlier
-            // for first-time digest builders.
-            echo '<p class="description">' . esc_html__( 'For Web Feed mode (digest emails), see the “Quick start” button under Web Feed mode below.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
-        }
-        echo '</td></tr>';
-
-        // Web Feed mode — re-scoped in 3.0.13:
-        //   - The plugin ALWAYS exposes the `/feed/klaviyo-current.json` endpoint,
-        //     on every tier (Free included). Customers can paste the per-rule
-        //     URL into Klaviyo → Settings → Web Feeds and use it inside any
-        //     Klaviyo template they build, regardless of plan.
-        //   - The "Use Web Feed" CHECKBOX (which makes THIS plugin's auto-dispatch
-        //     send a Klaviyo master-template campaign that pulls from the feed
-        //     instead of the built-in inline HTML template) stays Pro-gated.
-        //     That's the actual Pro value-add: server-side selection of the
-        //     Klaviyo template + dispatch as a feed-driven campaign.
-        //   - The "Web Feed name" text input is editable on every tier so the
-        //     name (which becomes the `?name=` query parameter) can be set to
-        //     match Klaviyo's Web Feed name. The URL preview below uses this
-        //     value verbatim.
+        // Web Feed (since 3.0.13):
+        //   - The plugin always exposes the `/feed/klaviyo-current.json` endpoint.
+        //     Paste the per-rule URL into Klaviyo → Settings → Web Feeds and use it
+        //     inside any Klaviyo template.
+        //   - The "Web Feed name" becomes the `?name=` query parameter and must
+        //     match the name configured in Klaviyo.
         $wn_id = $id_prefix . 'web_feed_name';
         echo '<tr><th scope="row">' . esc_html__( 'Klaviyo Web Feed (dynamic content for your Klaviyo templates)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</th><td>';
 
-        // 1. The auto-dispatch toggle stays Pro-gated on Free/Core.
-        if ( ! $web_feed_allowed ) {
-            echo '<p><em>' . wp_kses_post( __( '<strong>Auto-dispatch via Web Feed mode</strong> (this plugin sends a Klaviyo master-template campaign that pulls dynamic content from your feed instead of the built-in inline HTML template) — <strong>Pro plan</strong>.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</em> ';
-            echo wp_kses_post( hge_klaviyo_upgrade_cta_html( 'pro' ) );
-            echo '</p>';
-        } else {
-            $wf_id = $id_prefix . 'use_web_feed';
-            echo '<p><label><input type="checkbox" id="' . esc_attr( $wf_id ) . '" name="' . esc_attr( $name_prefix ) . '[use_web_feed]" value="1"' . checked( ! empty( $rule['use_web_feed'] ), true, false ) . ' /> ' . esc_html__( 'Use Web Feed mode (1 master template + dynamic data)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label></p>';
-        }
-
-        // 2. The feed URL itself — shown on every tier (since 3.0.13).
-        //    Customers on Free can paste this into Klaviyo and use it inside
-        //    custom campaigns / templates they build themselves, even without
-        //    upgrading to the auto-dispatch Pro feature.
+        // 1. The feed URL.
         $feed_token = function_exists( 'hge_klaviyo_nl_resolve_feed_token' ) ? hge_klaviyo_nl_resolve_feed_token() : '';
         $feed_name_sanitized = sanitize_key( (string) ( $rule['web_feed_name'] ?? '' ) );
         $feed_url = '';
@@ -2327,19 +1675,17 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
             );
         }
 
-        // 3. The name input — used to scope the feed transient lookup, also
-        //    becomes the `?name=` query parameter in the URL. Editable on
-        //    every tier so customers can match the name they configured in
-        //    Klaviyo → Settings → Web Feeds.
+        // 2. The name input — scopes the feed transient lookup and becomes the
+        //    `?name=` query parameter in the URL.
         echo '<p><label for="' . esc_attr( $wn_id ) . '"><strong>' . esc_html__( 'Web Feed name (used in the URL below and in Klaviyo → Settings → Web Feeds):', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong></label><br>';
         echo '<input type="text" id="' . esc_attr( $wn_id ) . '" name="' . esc_attr( $name_prefix ) . '[web_feed_name]" value="' . esc_attr( $rule['web_feed_name'] ) . '" class="regular-text" style="max-width:240px;" placeholder="newsletter_feed" /></p>';
 
-        // 4. Feed URL preview + setup steps — always shown.
+        // 3. Feed URL preview + setup steps.
         if ( '' !== $feed_url ) {
             echo '<div style="background:#f6f7f7;border-left:4px solid #2271b1;padding:10px 12px;margin-top:10px;">';
             echo '<p style="margin-top:0;"><strong>' . esc_html__( 'Your feed URL — paste this into Klaviyo:', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong></p>';
             echo '<p><code style="font-size:11px;word-break:break-all;">' . esc_html( $feed_url ) . '</code></p>';
-            echo '<p style="margin-bottom:0;"><strong>' . esc_html__( 'How to use it (Free works the same as Pro for the feed itself):', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong></p>';
+            echo '<p style="margin-bottom:0;"><strong>' . esc_html__( 'How to use it:', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong></p>';
             echo '<ol style="margin:6px 0 0 24px;">';
             echo '<li>' . wp_kses_post( __( 'In Klaviyo, open <em>Settings → Other → Web Feeds</em> and click <em>Add Web Feed</em>.', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</li>';
             echo '<li>' . wp_kses_post( sprintf(
@@ -2354,15 +1700,12 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
                 esc_html( $feed_name_sanitized )
             ) ) . '</li>';
             echo '</ol>';
-            if ( ! $web_feed_allowed ) {
-                echo '<p style="margin-bottom:0;color:#1d2327;">' . wp_kses_post( __( '✔ <strong>On the Free plan</strong> the feed is fully functional — build any Klaviyo template or flow against it. The feed content is the latest published post that matched a rule (single article). <br><br><strong>The Pro plan adds:</strong><ul style="margin:6px 0 0 24px;list-style:disc;"><li><em>Auto-dispatch via Web Feed mode</em> — this plugin sends a Klaviyo master-template campaign automatically every time a tagged post is published, instead of the built-in inline HTML template.</li><li><em>Per-feed content filters</em> — checkboxes for which post categories, tags, or other taxonomies should be included in (or excluded from) the feed, so the same site can power multiple Klaviyo Web Feeds for distinct audiences (e.g. one feed for <code>stiri</code>, another for <code>promotii</code>, another for a specific author or custom taxonomy term).</li></ul>', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</p>';
-            }
             echo '</div>';
         } elseif ( '' === $feed_token ) {
             echo '<p class="description" style="color:#b32d2e;">' . esc_html__( 'Feed token not configured yet. Save the settings once — a 64-character token is auto-generated on first save and the URL will appear here.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         }
 
-        // 5. Quick start modal — always available.
+        // 4. Quick start modal.
         echo '<p style="margin-top:10px;">'
             . '<button type="button" class="button hge-wf-quickstart"'
             . ' data-feed-name="' . esc_attr( $feed_name_sanitized ) . '"'
@@ -2373,18 +1716,6 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
 
         echo '</td></tr>';
 
-        // Per-feed content filters UI removed per user request 2026-05-27.
-        // The backing infrastructure (schema in default_rule, sanitiser in
-        // sanitize_rules, dispatch check in get_matching_rule, tax_query in
-        // feed-endpoints.php) is kept intact so empty filters are a clean
-        // no-op — and so a future UI iteration can re-expose the editor
-        // without touching backend code. See FcRapid1923-bqn for the planned
-        // future UX. For now, the rule is fully defined by:
-        //   - Triggered tag(s)
-        //   - Recipient list(s) (+ excluded lists, Pro)
-        //   - (Pro) Klaviyo template
-        //   - (Pro) Web Feed mode toggle
-        //   - Web Feed name in Klaviyo
 
         echo '</table>';
         echo '</div>';

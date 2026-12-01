@@ -469,3 +469,33 @@ Both plugins follow the same pattern when adding a hook:
 3. Document the new hook in this file in the same format.
 4. Add a `@since` line to the docblock at the call site.
 5. Add a CHANGELOG.md entry under the next version's **Added** section.
+
+## Since 3.0.17 — extension points
+
+Free contains no plan / license logic. Paid features live in extensions that use these hooks.
+Settings and rule keys an extension adds (via `hge_klaviyo_nl_settings_defaults` / `hge_klaviyo_nl_default_rule`)
+are preserved on save while the extension is inactive.
+
+| Hook | Type | Arguments | Purpose |
+|---|---|---|---|
+| `hge_klaviyo_nl_default_rule` | filter | `array $rule` | Add per-rule keys (with defaults). |
+| `hge_klaviyo_nl_sanitize_rule` | filter | `array $rule, array $raw, array $prior` | Sanitise extension rule keys (`$prior` = stored rule at the same position). |
+| `hge_klaviyo_nl_max_rules` | filter | `int $max` | Max rules (default `HGE_KLAVIYO_NL_MAX_RULES` = 50). |
+| `hge_klaviyo_nl_defer_dispatch` | filter | `bool $defer, array $rule, WP_Post $post` | true = run the dispatch itself at the cooldown time (Action Scheduler) instead of a Klaviyo `static` send. |
+| `hge_klaviyo_nl_campaign_template` | filter | `null\|array $tpl, WP_Post $post, array $rule, array $settings` | Return `['template_id' => …, 'send_now' => bool]` to use an existing Klaviyo template; null = built-in HTML. |
+| `hge_klaviyo_nl_post_excerpt` | filter | `string $excerpt, int $post_id, WP_Post $post` | Newsletter excerpt. |
+| `hge_klaviyo_nl_post_image` | filter | `string $url, int $post_id, WP_Post $post` | Newsletter image URL. |
+| `hge_klaviyo_nl_dispatch_retry` | filter | `bool $retried, int $post_id, string $rule_slug, string $err_msg` | Reschedule a failed dispatch and return true; otherwise the post is marked failed. |
+| `hge_klaviyo_nl_warmup_templates` | filter | `bool` | true = the background cache refresh also loads Klaviyo templates. |
+| `hge_klaviyo_use_web_feed` | filter | `bool` | Status-tab diagnostic. |
+| `hge_klaviyo_nl_dispatch_event` | action | `int $post_id, string $status, array $data` | Lifecycle: `scheduled`, `sent`, `failed` (extensions may emit `pending`). |
+| `hge_klaviyo_settings_rows` | action | `array $s` | Extra `<tr>` rows in the General settings table. |
+| `hge_klaviyo_settings_api_status` | action | `array $s` | Extra status after the lists/segments count. |
+| `hge_klaviyo_rule_card_rows` | action | `int $idx, array $rule, string $name_prefix, string $id_prefix, bool $is_template` | Extra `<tr>` rows in a rule card (follow the naming contract). |
+| `hge_klaviyo_rule_card_tag_help` | action | `int $idx, array $rule` | Extra help under the trigger-tag field. |
+| `hge_klaviyo_meta_box_after` | action | `WP_Post $post` | Extra fields in the post meta box. |
+
+Removed in 3.0.17: `hge_klaviyo_active_plan()`, `hge_klaviyo_is_pro_active()`, `hge_klaviyo_upgrade_cta_html()`,
+`hge_klaviyo_nl_tier_min_interval_hours()`, `hge_klaviyo_nl_effective_min_interval_hours()`, `hge_klaviyo_nl_rule_caps()`,
+`hge_klaviyo_nl_supports_multi_tag_rule()`, `hge_klaviyo_nl_log_*()`, `hge_klaviyo_nl_render_template_select()`
+(the ones still needed are defined by Pro 1.3.0).

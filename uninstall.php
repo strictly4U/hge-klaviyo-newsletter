@@ -53,6 +53,7 @@ delete_option( 'hge_klaviyo_nl_settings' );
 delete_transient( 'hge_klaviyo_current_post_id' );
 delete_transient( 'hge_klaviyo_feed_v1' );
 delete_transient( 'hge_klaviyo_nl_activation_missing' );
+delete_transient( 'hge_klaviyo_nl_activation_incomplete' ); // the key activation.php actually sets
 
 // Since 3.0.16 — warmup v2 chain state.
 delete_option( 'hge_klaviyo_nl_warmup_v2' );

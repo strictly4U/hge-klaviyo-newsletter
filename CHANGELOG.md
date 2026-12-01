@@ -6,9 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [3.0.17] — 2026-12-01
 
-Faster Settings page (measured live on fcrapid.ro: 67 s cold render with 6 lists, 1 segment, 76 templates).
+WordPress.org-ready release (guideline 5: no license-locked code in the free plugin) + faster Settings page (measured live on fcrapid.ro: 67 s cold render with 6 lists, 1 segment, 76 templates). Ship together with Pro 1.3.0.
+
+### Removed (moved to Pro 1.3.0)
+- `includes/tier.php` (plan detection, upgrade badges, tier interval floors) and every plan check.
+- Retry with backoff, dispatch log table + Logs tab (`includes/log-table.php`), reusable Klaviyo templates (default / per-rule / per-post + template combobox), per-post excerpt/image overrides, exclude-unsubscribed, multi-tag rules, Web Feed auto-dispatch. Same option, rule, post-meta keys and table name, so nothing is migrated.
 
 ### Changed
+- No plan limits: up to 50 rules (`HGE_KLAVIYO_NL_MAX_RULES`), included + excluded lists/segments per rule up to Klaviyo's 15, segments shown in every rule, no tier minimum interval (the setting is the only gate).
+- Settings keys and rule keys that are not part of the defaults are preserved on save (an extension's configuration survives its deactivation); a stored comma-separated tag slug is kept when sent back unchanged.
+- The settings page no longer loads Klaviyo templates; the warmup chain fetches templates only when `hge_klaviyo_nl_warmup_templates` returns true.
+
+### Added (extension points)
+- Filters: `hge_klaviyo_nl_default_rule`, `hge_klaviyo_nl_sanitize_rule`, `hge_klaviyo_nl_max_rules`, `hge_klaviyo_nl_defer_dispatch`, `hge_klaviyo_nl_campaign_template`, `hge_klaviyo_nl_post_excerpt`, `hge_klaviyo_nl_post_image`, `hge_klaviyo_nl_dispatch_retry`, `hge_klaviyo_nl_warmup_templates`, `hge_klaviyo_use_web_feed`.
+- Actions: `hge_klaviyo_nl_dispatch_event` (scheduled / sent / failed), `hge_klaviyo_settings_rows`, `hge_klaviyo_settings_api_status`, `hge_klaviyo_rule_card_rows`, `hge_klaviyo_rule_card_tag_help`, `hge_klaviyo_meta_box_after`.
+- Admin notice when an installed Pro extension is older than 1.3.0.
+- readme.txt: External services section.
+
+### Fixed
+- Duplicate send: the campaign id is stored right after `create_campaign`, so a timeout on a send Klaviyo accepted can no longer lead to a second campaign on the next save.
+- UTM fields and "Disable background jobs" were rendered but never saved (missing from the save partial).
+- Uninstall now also deletes the `hge_klaviyo_nl_activation_incomplete` transient.
+
+### Changed (performance)
 - Templates are fetched with the sparse fieldset `fields[template]=name,editor_type`; Klaviyo no longer returns every template's full HTML/text body just to fill the dropdown.
 - Stale-while-revalidate: every API result is also kept as a persistent "last good" copy (non-autoloaded option). When the TTL cache is empty (expiry, Redis / LiteSpeed "Purge all"), the Settings page renders that copy immediately and the background warmup refreshes it — no more blocking on ~10 sequential Klaviyo calls. Falls back to the synchronous fetch when background jobs are disabled/self-disabled or no copy exists yet.
 - "Reload from Klaviyo" now starts the background refresh immediately (replacing a pending +22 min renewal) instead of a synchronous fetch on the redirect.

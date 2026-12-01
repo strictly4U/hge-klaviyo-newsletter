@@ -112,7 +112,7 @@ if ( ! function_exists( 'hge_klaviyo_feed_handler' ) ) {
             exit;
         }
 
-        // Cache key includes the ?name= scope so each Pro Web Feed with its
+        // Cache key includes the ?name= scope so each Web Feed with its
         // own filter set gets its own cached payload. Legacy un-named calls
         // (pre-3.0.14) reuse the original key for back-compat.
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- token-auth endpoint already authorized above; name only routes to a cache key (no DB write).

@@ -18,29 +18,25 @@ Klaviyo® is a registered trademark of Klaviyo Inc. This plugin is an independen
 
 When a WordPress post tagged with a configured slug (default: `newsletter`) is published, the plugin queues an Action Scheduler job that creates a Klaviyo campaign and launches a send-job — fully automatic, no manual steps.
 
-**Tier 1 (Free) features**
+**Features**
 
-* **Tag-based trigger via newsletter rules** — define one rule mapping a tag slug → audience list + (Pro) template. Free is capped at 1 rule; Core 2 rules; Pro 5 rules with optional multi-tag (comma-separated) per rule
-* Single audience list per rule (selectable from the Settings tab — populated dynamically from your Klaviyo account via `GET /api/lists/`)
+* **Tag-based newsletter rules** — each rule maps a post tag to the Klaviyo lists and segments that receive the campaign (up to 50 rules; card order = priority)
+* Included **and excluded** lists or segments per rule, selectable from the Settings tab (loaded from your Klaviyo account), up to Klaviyo's limit of 15 per campaign
 * Optional reply-to override (the from address and from label come from the Klaviyo account default sender — no hardcoding)
-* Cooldown between sends, applied **per rule** (default 12h, configurable in `Setări`)
+* Cooldown between sends, applied **per rule** (default 12h, configurable, 0 to disable)
+* Configurable UTM tags on the article link
 * Action Scheduler-native dispatching — works with `DISABLE_WP_CRON=true`
-* Built-in HTML email template (Outlook + dark-mode hardened); customers on the Pro plan additionally get the full Klaviyo Master Template list with Web Feed mode for fully dynamic content
-* Idempotent — five layers of duplicate-send prevention (sent meta, Action Scheduler dedup, atomic post-meta lock, campaign-id idempotency check, dispatch-time re-validation)
+* Built-in HTML email template (Outlook + dark-mode hardened)
+* Idempotent — duplicate-send prevention (sent meta, Action Scheduler dedup, atomic post-meta lock, campaign-id check stored as soon as the campaign exists, dispatch-time re-validation)
 * ASCII-safe subject (diacritics stripped, max 60 chars by default)
 * Smart Sending OFF for full-list delivery
-* Tools page (Tools → Klaviyo Newsletter) with Romanian tabs: `Setări` (default), `Licență Pro` (when the Pro plugin is active), and `Status` (debug, gated by a setting)
-* Per-post meta box on the editor screen (admins only)
-* Secure JSON feed endpoints: `/feed/klaviyo.json` (top 8 articles, 5-min cache) and `/feed/klaviyo-current.json` (single active article for Web Feed mode)
+* Tools page (Tools → Klaviyo Newsletter) with a Settings tab and an optional Status tab (debug mode)
+* Per-post meta box on the editor screen ("Send now", status, reset)
+* Secure JSON feed endpoints for Klaviyo Web Feeds: `/feed/klaviyo.json` (latest articles, 5-min cache) and `/feed/klaviyo-current.json?name=<feed>` (the article that triggered the latest campaign of a rule) — use them in any Klaviyo template
 * Token authentication on feed endpoints (constant-time `hash_equals`)
-* Friendly Romanian admin notices for Klaviyo API failures (HTTP 401 / 403 / 429 / 5xx / network), with raw error preserved in `error_log`
-
-**Pro plan (separate plugin, sold outside WordPress.org)**
-
-The base Free plugin handles a single list and one campaign at a time. The Pro extension plugin (`hge-automated-post-campaigns-for-klaviyo-pro`, distributed independently outside WordPress.org) adds:
-
-* **Core plan** — delay window, multiple selectable templates, manual excerpt/image override, dynamic UTM, retry with backoff, DB log table, exclude unsubscribed
-* **Pro plan** — multi-list (up to 15 included + excluded combined, Klaviyo limit), dynamic segments, A/B testing, multi-article digest, template builder, analytics dashboard, WooCommerce product cross-sell, editorial workflow, multi-site, dead queue
+* Friendly admin notices for Klaviyo API failures (HTTP 401 / 403 / 429 / 5xx / network)
+* Low-resource mode: a setting (and the `HGE_KLAVIYO_NL_DISABLE_BACKGROUND` constant) turns off the background cache refresh
+* Developer hooks to extend rules, settings, the post meta box and the dispatch (see `docs/HOOKS.md` in the source repository)
 
 == Requirements ==
 
@@ -61,8 +57,8 @@ The base Free plugin handles a single list and one campaign at a time. The Pro e
 4. In the **Reguli newsletter** section, configure at least one rule:
    * **Tag declanșator** — tag slug that triggers this rule (default: `newsletter`).
    * **Listă(e) destinatari** — Klaviyo list(s) for the campaign audience.
-   * (Core+) **Listă(e) excluse** — Klaviyo lists to subtract from the audience.
-   * (Pro) **Template Klaviyo** + **Mod Web Feed** — fully dynamic content with per-rule feed URL.
+   * **Listă(e) excluse** — Klaviyo lists or segments to subtract from the audience (optional).
+   * **Web Feed name** — optional; the rule's feed URL to paste into Klaviyo → Settings → Web Feeds.
 5. Tag posts with the configured slug to trigger newsletter campaigns automatically. First matching rule wins (rules evaluated in card order). The plugin uses Klaviyo's account default sender for the from address and label.
 
 == Frequently Asked Questions ==
@@ -89,43 +85,43 @@ Yes. On activation the plugin migrates `KLAVIYO_API_PRIVATE_KEY`, `KLAVIYO_NEWSL
 
 = Can I send to multiple lists? =
 
-Not in the Free plugin (1 list per rule). The Pro extension supports up to 15 included + excluded lists combined per rule (Klaviyo per-campaign limit).
+Yes. Each rule can include and exclude several lists or segments — up to 15 combined, Klaviyo's per-campaign limit.
 
 = Can I have multiple rules (different tags → different lists)? =
 
-Free is capped at 1 rule. The Core plan lifts the cap to 2 rules; Pro allows up to 5 rules. Pro additionally lets each rule fire on multiple tags separated by commas (e.g., `stiri,promo,events` — OR semantics: any tag in the list fires the rule).
-
-= I see "0 templates" in Settings even though I have templates in Klaviyo. =
-
-Three things to verify in order:
-
-1. Open <https://www.klaviyo.com/email-templates> — confirm at least one template exists.
-2. Confirm your Klaviyo API key has the `templates:read` (or `templates:write`) scope. Without it, the API returns 0 results silently.
-3. Click `Reîncarcă din Klaviyo` in the Settings tab to bypass the 5-minute transient cache.
-
-If the count remains 0 after all three, expand `Status → Răspuns server` (debug mode must be on) to see the raw API response.
+Yes, up to 50 rules. The first rule (in card order) whose tag is on the post is used, and each rule has its own cooldown.
 
 = Why does my admin show a HTTP 401 / 403 / 429 error blob from Klaviyo? =
 
 Starting with v2.3.1, raw Klaviyo API errors are translated into short Romanian admin notices with action steps. The full raw error is still recorded in `wp-content/debug.log` if `WP_DEBUG_LOG` is on.
 
-= How is the active license plan detected? =
-
-The Pro plugin's License Manager makes a `POST /api/v1/check` call to the license server. The plan is read from the response in this order:
-1. Explicit `plan` / `tier` / `plan_tier` / `product_tier` / `level` field (recursive search through any nesting depth).
-2. Suffix on `product_id` — `-pro` or `-core`.
-3. Inferred from a `features[]` array (any Tier 3 feature flag implies Pro).
-
-The result is stored in `hge_klaviyo_pro_license_plan` and read by `hge_klaviyo_active_plan()`.
-
 == Privacy ==
 
-This plugin sends post titles, excerpts, featured images and post URLs to Klaviyo over HTTPS. No subscriber data is collected by the plugin itself; subscribers are managed entirely in your Klaviyo account.
+The plugin does not collect personal data. Subscribers are managed entirely in your Klaviyo account; the plugin only sends the content of your published posts to Klaviyo (see External services).
+
+== External services ==
+
+This plugin connects to the **Klaviyo API** (`https://a.klaviyo.com`), operated by Klaviyo, Inc. It is required: the plugin's purpose is to create and send Klaviyo email campaigns. Every request is authenticated with the Klaviyo Private API key you enter in Settings (sent in the `Authorization` header over HTTPS).
+
+What is sent, and when:
+
+* **When a post matching a rule is published** (or you click "Send now"): the post title, excerpt, featured image URL and post URL (with UTM tags) inside the generated email template; the campaign name and subject (derived from the post title); the Klaviyo list / segment IDs of the matching rule; the reply-to address, if you set one; and, when the cooldown applies, the scheduled send time. Endpoints: `/api/templates/`, `/api/campaigns/`, `/api/campaign-message-assign-template/`, `/api/campaign-send-jobs/`.
+* **When you open the plugin's Settings page**, and in a short background refresh for up to 24 hours afterwards (can be turned off in Settings): read-only requests that load your Klaviyo lists and segments (`/api/lists/`, `/api/segments/`) to fill the rule dropdowns. Only the API key is sent.
+
+No visitor or customer data is sent by the plugin. If you paste a feed URL into Klaviyo → Web Feeds, Klaviyo's servers fetch that URL from your site; the feed contains published post data only and requires the feed token.
+
+Klaviyo terms of service: https://www.klaviyo.com/legal/terms-of-service
+Klaviyo privacy notice: https://www.klaviyo.com/legal/privacy-notice
 
 == Changelog ==
 
 = 3.0.17 =
-* **Performance**: the Settings page no longer waits for Klaviyo. Templates are fetched without their HTML bodies, and when the cache is empty the page shows the last loaded lists/segments/templates while they refresh in the background. "Reload from Klaviyo" refreshes in the background too.
+* **No plan limits**: up to 50 rules, included + excluded lists or segments per rule (Klaviyo limit 15), segments in every rule, no minimum interval imposed between newsletters — the "Minimum interval" setting is the only gate.
+* **Extensions**: features that need a separate license (retry, dispatch log, reusable Klaviyo templates, per-post overrides, exclude-unsubscribed, multi-tag rules, Web Feed auto-dispatch) are no longer part of this plugin. New hooks let an extension add them; settings saved by an extension are kept when it is not active.
+* **Fix**: a newsletter could be sent twice when the Klaviyo send call timed out after Klaviyo had accepted it — the campaign id is now stored as soon as the campaign exists.
+* **Fix**: the UTM and "Disable background jobs" settings were not saved from the Settings form.
+* **Performance**: the Settings page no longer waits for Klaviyo — when the cache is empty it shows the last loaded lists/segments while they refresh in the background; "Reload from Klaviyo" refreshes in the background too.
+* Added the "External services" section to this readme.
 
 = 3.0.16 =
 * **Performance / server-safety**: the API cache warmup no longer runs 24/7. It now starts only when you open the plugin admin page, runs as short chained queue actions (max 5 pages per action, 8s HTTP timeout) instead of one long job, and stops by itself after 24h without admin activity. Includes an overlap lock and a 6h automatic pause after repeated failures — a slow or unreachable Klaviyo can no longer tie up your server's queue workers.
@@ -253,6 +249,9 @@ This plugin sends post titles, excerpts, featured images and post URLs to Klaviy
 * Initial release. Code extracted from a parent theme's `functions.php` into a standalone plugin. No behavioural changes vs the in-theme implementation.
 
 == Upgrade Notice ==
+
+= 3.0.17 =
+No plan limits any more (rules, lists, segments, interval). If you use the separate HgE Pro extension, update it to 1.3.0 together with this version. Settings and history are kept.
 
 = 3.0.9 =
 Template selector is now a single combobox (type to filter, Enter to select). New Quick start button on each rule card opens a step-by-step Klaviyo digest template guide with copy-paste snippets. No DB schema change. Full notes in CHANGELOG.md.

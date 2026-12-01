@@ -87,22 +87,12 @@ if ( ! function_exists( 'hge_klaviyo_nl_all_feed_names' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_use_web_feed' ) ) {
     /**
-     * @deprecated 3.0.0 use Web Feed mode is now per-rule. This helper kept for
-     *             backward compatibility; returns true if ANY rule has Web Feed
-     *             enabled with a template_id (used only by feed-endpoints.php
-     *             diagnostic UI). Dispatcher reads the field from the matched rule.
+     * @deprecated 3.0.0 Kept for backward compatibility. Since 3.0.17 the
+     *             dispatch mode is decided by extensions; returns the value of
+     *             the `hge_klaviyo_use_web_feed` filter (default false).
      */
     function hge_klaviyo_use_web_feed() {
-        if ( ! function_exists( 'hge_klaviyo_nl_get_settings' ) ) {
-            return false;
-        }
-        $s = hge_klaviyo_nl_get_settings();
-        foreach ( (array) ( $s['tag_rules'] ?? array() ) as $rule ) {
-            if ( ! empty( $rule['use_web_feed'] ) && ! empty( $rule['template_id'] ) ) {
-                return true;
-            }
-        }
-        return false;
+        return (bool) apply_filters( 'hge_klaviyo_use_web_feed', false );
     }
 }
 
@@ -162,7 +152,7 @@ if ( ! function_exists( 'hge_klaviyo_safe_subject' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_nl_build_post_url_with_utm' ) ) {
     /**
-     * Build the post permalink with UTM params. Configurable on EVERY plan
+     * Build the post permalink with UTM params. Configurable
      * (since 3.0.15 / FcRapid1923-5a3): utm_source / utm_medium are free text
      * (defaults klaviyo / email); utm_campaign is the post slug (default) or a
      * stable per-post token; utm_content is "newsletter" (default) or the post id.
@@ -213,14 +203,10 @@ if ( ! function_exists( 'hge_klaviyo_nl_build_post_url_with_utm' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_min_interval_seconds' ) ) {
     /**
-     * Effective cooldown between newsletter dispatches, in seconds.
+     * Cooldown between newsletter dispatches (per rule), in seconds — the
+     * "Minimum interval between sends" setting.
      *
-     * Since 3.0.14 (FcRapid1923-omh) the customer-facing setting is floored
-     * by a tier-imposed minimum: Free 720h (30 days), Core 144h (6 days),
-     * Pro 0 (no floor). The customer can SAVE any value, but at dispatch
-     * time the dispatcher always sees the larger of the two. Re-evaluated
-     * at every send so a Pro license expiring back to Free takes effect
-     * immediately, without the customer needing to re-save settings.
+     * @since 3.0.17 No plan-based minimum; the setting is the only gate.
      */
     function hge_klaviyo_min_interval_seconds() {
         $customer_hours = HGE_KLAVIYO_NL_DEFAULT_INTERVAL_H;
@@ -230,10 +216,7 @@ if ( ! function_exists( 'hge_klaviyo_min_interval_seconds' ) ) {
         } elseif ( defined( 'KLAVIYO_NEWSLETTER_MIN_INTERVAL_HOURS' ) ) {
             $customer_hours = (int) KLAVIYO_NEWSLETTER_MIN_INTERVAL_HOURS;
         }
-        $effective_hours = function_exists( 'hge_klaviyo_nl_effective_min_interval_hours' )
-            ? hge_klaviyo_nl_effective_min_interval_hours( $customer_hours )
-            : max( 0, $customer_hours );
-        return $effective_hours * HOUR_IN_SECONDS;
+        return max( 0, $customer_hours ) * HOUR_IN_SECONDS;
     }
 }
 
@@ -241,7 +224,7 @@ if ( ! function_exists( 'hge_klaviyo_compute_send_time' ) ) {
     /**
      * @deprecated 3.0.0 Replaced by hge_klaviyo_nl_compute_send_time_for_slug( $tag_slug ).
      *             This wrapper preserves the old API by reading the legacy global
-     *             option key (which Pro feature modules from v2.x may still write to).
+     *             option key (which extension modules from v2.x may still write to).
      *             New code should call the per-slug helper.
      */
     function hge_klaviyo_compute_send_time() {
