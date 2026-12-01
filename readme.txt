@@ -2,7 +2,7 @@
 Contributors: hge
 Tags: klaviyo, campaigns, newsletter, automation, woocommerce
 Requires at least: 6.0
-Tested up to: 7.0
+Tested up to: 7.1
 Requires PHP: 8.0
 Stable tag: 3.0.17
 License: GPLv2 or later

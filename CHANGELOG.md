@@ -25,6 +25,7 @@ WordPress.org-ready release (guideline 5: no license-locked code in the free plu
 - readme.txt: External services section.
 
 ### Fixed
+- Plugin Check: Status-tab warmup line escaped at output; readme Tested up to 7.1.
 - Duplicate send: the campaign id is stored right after `create_campaign`, so a timeout on a send Klaviyo accepted can no longer lead to a second campaign on the next save.
 - UTM fields and "Disable background jobs" were rendered but never saved (missing from the save partial).
 - Uninstall now also deletes the `hge_klaviyo_nl_activation_incomplete` transient.

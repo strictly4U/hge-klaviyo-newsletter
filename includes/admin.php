@@ -427,8 +427,8 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
         printf( '<tr><td>%s</td><td><span style="color:%s;">%s</span>%s</td></tr>',
             esc_html__( 'Background warmup', 'hge-automated-post-campaigns-for-klaviyo' ),
             esc_attr( $wu_color ),
-            $wu_state,
-            $wu_detail
+            esc_html( $wu_state ),
+            wp_kses( $wu_detail, array( 'code' => array() ) )
         );
 
         printf( '<tr><td>%s</td><td>%d / %d</td></tr>',
