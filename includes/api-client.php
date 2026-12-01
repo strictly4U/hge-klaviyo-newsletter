@@ -352,6 +352,7 @@ add_action(
 //     visits the plugin's Tools page, and self-renews (single actions, +22
 //     min) only while the "admin active" marker (24h) is fresh.
 //   * Each queue action fetches AT MOST 5 pages with an 8s HTTP timeout
+//     (templates: 2 pages with a 25s timeout — that endpoint is ~9s per page)
 //     (worst case ~40s, typical <5s), then re-enqueues its own continuation
 //     with the pagination cursor — long syncs become many short actions.
 //   * Endpoints run as separate chained actions (lists → segments →
@@ -435,6 +436,11 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_spec' ) ) {
                     'ttl'       => HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL,
                     'kind'      => 'template',
                     'next'      => '',
+                    // Klaviyo's templates endpoint answers in ~9 s per page (measured on
+                    // dev1, 2026-12-01, even with the sparse fieldset) while lists and
+                    // segments take ~250 ms: a longer timeout, fewer pages per action.
+                    'timeout'   => 25,
+                    'max_pages' => 2,
                 );
         }
         return null;
@@ -636,9 +642,11 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_step' ) ) {
             $next   = ( '' !== $cursor ) ? $cursor : $spec['path'];
             $pages  = 0;
 
-            while ( $next && $pages < HGE_KLAVIYO_NL_WARMUP_MAX_PAGES ) {
+            $max_pages = (int) ( $spec['max_pages'] ?? HGE_KLAVIYO_NL_WARMUP_MAX_PAGES );
+            $timeout   = (int) ( $spec['timeout'] ?? HGE_KLAVIYO_NL_WARMUP_TIMEOUT );
+            while ( $next && $pages < $max_pages ) {
                 $pages++;
-                $resp = hge_klaviyo_api_request( 'GET', $next, null, array( 'timeout' => HGE_KLAVIYO_NL_WARMUP_TIMEOUT ) );
+                $resp = hge_klaviyo_api_request( 'GET', $next, null, array( 'timeout' => $timeout ) );
                 if ( is_wp_error( $resp ) ) {
                     hge_klaviyo_nl_warmup_fail( $what, $resp->get_error_message(), ( microtime( true ) - $hge_warmup_t0 ) * 1000 );
                     return;

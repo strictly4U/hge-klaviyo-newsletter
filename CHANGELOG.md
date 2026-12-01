@@ -15,7 +15,7 @@ WordPress.org-ready release (guideline 5: no license-locked code in the free plu
 ### Changed
 - No plan limits: up to 50 rules (`HGE_KLAVIYO_NL_MAX_RULES`), included + excluded lists/segments per rule up to Klaviyo's 15, segments shown in every rule, no tier minimum interval (the setting is the only gate).
 - Settings keys and rule keys that are not part of the defaults are preserved on save (an extension's configuration survives its deactivation); a stored comma-separated tag slug is kept when sent back unchanged.
-- The settings page no longer loads Klaviyo templates; the warmup chain fetches templates only when `hge_klaviyo_nl_warmup_templates` returns true.
+- The settings page no longer loads Klaviyo templates; the warmup chain fetches templates only when `hge_klaviyo_nl_warmup_templates` returns true, with a 25 s timeout and 2 pages per queue action (Klaviyo's templates endpoint takes ~9 s per page; lists/segments ~250 ms — measured on dev1).
 
 ### Added (extension points)
 - Filters: `hge_klaviyo_nl_default_rule`, `hge_klaviyo_nl_sanitize_rule`, `hge_klaviyo_nl_max_rules`, `hge_klaviyo_nl_defer_dispatch`, `hge_klaviyo_nl_campaign_template`, `hge_klaviyo_nl_post_excerpt`, `hge_klaviyo_nl_post_image`, `hge_klaviyo_nl_dispatch_retry`, `hge_klaviyo_nl_warmup_templates`, `hge_klaviyo_use_web_feed`.
