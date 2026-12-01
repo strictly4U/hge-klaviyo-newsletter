@@ -4,6 +4,16 @@ All notable changes to HgE Klaviyo Newsletter are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.17] — 2026-12-01
+
+Faster Settings page (measured live on fcrapid.ro: 67 s cold render with 6 lists, 1 segment, 76 templates).
+
+### Changed
+- Templates are fetched with the sparse fieldset `fields[template]=name,editor_type`; Klaviyo no longer returns every template's full HTML/text body just to fill the dropdown.
+- Stale-while-revalidate: every API result is also kept as a persistent "last good" copy (non-autoloaded option). When the TTL cache is empty (expiry, Redis / LiteSpeed "Purge all"), the Settings page renders that copy immediately and the background warmup refreshes it — no more blocking on ~10 sequential Klaviyo calls. Falls back to the synchronous fetch when background jobs are disabled/self-disabled or no copy exists yet.
+- "Reload from Klaviyo" now starts the background refresh immediately (replacing a pending +22 min renewal) instead of a synchronous fetch on the redirect.
+- Uninstall removes the API caches and their persistent copies.
+
 ## [3.0.16] — 2026-07-08
 
 Background-jobs hardening (Beads epic `FcRapid1923-qee`). Motivated by a

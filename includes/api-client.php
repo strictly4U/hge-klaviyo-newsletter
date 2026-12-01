@@ -27,6 +27,47 @@ if ( ! defined( 'HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL' ) ) {
     // is the heaviest fetch — 56 templates / 10-per-page = 6 round-trips).
     define( 'HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL', HOUR_IN_SECONDS );
 }
+if ( ! defined( 'HGE_KLAVIYO_NL_API_TEMPLATES_PATH' ) ) {
+    // Sparse fieldset (since 3.0.17): only name + editor_type. Without it Klaviyo
+    // returns every template's full HTML/text body — with ~75 templates that was
+    // ~8 heavy pages and most of the 60s+ cold render of the Settings tab.
+    define( 'HGE_KLAVIYO_NL_API_TEMPLATES_PATH', '/api/templates/?fields%5Btemplate%5D=name%2Ceditor_type&page%5Bsize%5D=10' );
+}
+
+if ( ! function_exists( 'hge_klaviyo_nl_api_cache_set' ) ) {
+    /**
+     * Store an API result: the TTL transient (freshness) plus a persistent
+     * "last good" copy (non-autoloaded option) that survives transient expiry
+     * and object-cache flushes (Redis / LiteSpeed "Purge all").
+     *
+     * @since 3.0.17
+     */
+    function hge_klaviyo_nl_api_cache_set( $cache_key, $items, $ttl ) {
+        set_transient( $cache_key, $items, $ttl );
+        update_option( $cache_key . '_last', $items, false );
+    }
+}
+
+if ( ! function_exists( 'hge_klaviyo_nl_api_cache_stale' ) ) {
+    /**
+     * Stale-while-revalidate (since 3.0.17): when the TTL cache is empty, the
+     * Settings page renders the last good copy instead of blocking on N
+     * sequential Klaviyo calls, and the background warmup chain (enqueued on
+     * admin_init when the page is opened) refreshes the cache. Only used when
+     * that warmup can actually run — otherwise callers fetch synchronously.
+     *
+     * @return array|false
+     */
+    function hge_klaviyo_nl_api_cache_stale( $cache_key ) {
+        if ( ( function_exists( 'hge_klaviyo_nl_background_disabled' ) && hge_klaviyo_nl_background_disabled() )
+            || get_option( 'hge_klaviyo_nl_warmup_selfoff' )
+            || ! function_exists( 'as_enqueue_async_action' ) ) {
+            return false;
+        }
+        $last = get_option( $cache_key . '_last', false );
+        return is_array( $last ) ? $last : false;
+    }
+}
 
 if ( ! function_exists( 'hge_klaviyo_api_list_lists' ) ) {
     /**
@@ -56,6 +97,10 @@ if ( ! function_exists( 'hge_klaviyo_api_list_lists' ) ) {
             $cached = get_transient( $cache_key );
             if ( false !== $cached ) {
                 return $cached;
+            }
+            $stale = hge_klaviyo_nl_api_cache_stale( $cache_key );
+            if ( false !== $stale ) {
+                return $stale;
             }
         }
 
@@ -98,7 +143,7 @@ if ( ! function_exists( 'hge_klaviyo_api_list_lists' ) ) {
             return strcasecmp( $a['name'], $b['name'] );
         } );
 
-        set_transient( $cache_key, $items, HGE_KLAVIYO_NL_API_CACHE_TTL );
+        hge_klaviyo_nl_api_cache_set( $cache_key, $items, HGE_KLAVIYO_NL_API_CACHE_TTL );
         return $items;
     }
 }
@@ -125,6 +170,10 @@ if ( ! function_exists( 'hge_klaviyo_api_list_segments' ) ) {
             $cached = get_transient( $cache_key );
             if ( false !== $cached ) {
                 return $cached;
+            }
+            $stale = hge_klaviyo_nl_api_cache_stale( $cache_key );
+            if ( false !== $stale ) {
+                return $stale;
             }
         }
 
@@ -168,7 +217,7 @@ if ( ! function_exists( 'hge_klaviyo_api_list_segments' ) ) {
             return strcasecmp( $a['name'], $b['name'] );
         } );
 
-        set_transient( $cache_key, $items, HGE_KLAVIYO_NL_API_CACHE_TTL );
+        hge_klaviyo_nl_api_cache_set( $cache_key, $items, HGE_KLAVIYO_NL_API_CACHE_TTL );
         return $items;
     }
 }
@@ -191,10 +240,14 @@ if ( ! function_exists( 'hge_klaviyo_api_list_templates' ) ) {
             if ( false !== $cached ) {
                 return $cached;
             }
+            $stale = hge_klaviyo_nl_api_cache_stale( $cache_key );
+            if ( false !== $stale ) {
+                return $stale;
+            }
         }
 
         $items = array();
-        $next  = '/api/templates/?page%5Bsize%5D=10';
+        $next  = HGE_KLAVIYO_NL_API_TEMPLATES_PATH;
         $guard = 50;
 
         while ( $next && $guard-- > 0 ) {
@@ -225,7 +278,7 @@ if ( ! function_exists( 'hge_klaviyo_api_list_templates' ) ) {
             return strcasecmp( $a['name'], $b['name'] );
         } );
 
-        set_transient( $cache_key, $items, HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL );
+        hge_klaviyo_nl_api_cache_set( $cache_key, $items, HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL );
         return $items;
     }
 }
@@ -377,7 +430,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_spec' ) ) {
                 );
             case 'templates':
                 return array(
-                    'path'      => '/api/templates/?page%5Bsize%5D=10',
+                    'path'      => HGE_KLAVIYO_NL_API_TEMPLATES_PATH,
                     'cache_key' => 'hge_klaviyo_nl_api_templates',
                     'ttl'       => HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL,
                     'kind'      => 'template',
@@ -642,7 +695,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_step' ) ) {
             usort( $items, static function ( $a, $b ) {
                 return strcasecmp( $a['name'], $b['name'] );
             } );
-            set_transient( $spec['cache_key'], $items, $spec['ttl'] );
+            hge_klaviyo_nl_api_cache_set( $spec['cache_key'], $items, $spec['ttl'] );
             delete_transient( 'hge_klaviyo_nl_warmup_acc' );
 
             if ( '' !== $spec['next'] ) {

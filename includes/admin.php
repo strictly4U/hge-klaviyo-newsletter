@@ -987,6 +987,17 @@ if ( ! function_exists( 'hge_klaviyo_handle_refresh_api_cache' ) ) {
         if ( function_exists( 'hge_klaviyo_nl_clear_api_cache' ) ) {
             hge_klaviyo_nl_clear_api_cache();
         }
+        // Since 3.0.17: refresh in the background right away (the page keeps showing the
+        // last good copy meanwhile) instead of a 60s+ synchronous fetch on the redirect.
+        // A pending renewal scheduled +22 min out is replaced by an immediate chain.
+        if ( function_exists( 'as_enqueue_async_action' ) && ! get_transient( 'hge_klaviyo_nl_warmup_lock' )
+            && function_exists( 'hge_klaviyo_nl_api_cache_stale' ) && false !== hge_klaviyo_nl_api_cache_stale( 'hge_klaviyo_nl_api_lists' ) ) {
+            if ( function_exists( 'as_unschedule_all_actions' ) ) {
+                as_unschedule_all_actions( HGE_KLAVIYO_NL_WARMUP_HOOK, array(), 'hge-klaviyo' );
+            }
+            delete_transient( 'hge_klaviyo_nl_warmup_pause' );
+            as_enqueue_async_action( HGE_KLAVIYO_NL_WARMUP_HOOK, array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) ), 'hge-klaviyo' );
+        }
         wp_safe_redirect( add_query_arg( 'klaviyo_msg', 'klaviyo_api_refreshed', admin_url( 'tools.php?page=hge-klaviyo-newsletter&tab=settings' ) ) );
         exit;
     }
@@ -2383,7 +2394,7 @@ if ( ! function_exists( 'hge_klaviyo_render_rule_card' ) ) {
 // Add the new admin notice messages for Settings actions
 add_filter( 'hge_klaviyo_admin_notice_messages', static function ( $messages ) {
     $messages['klaviyo_settings_saved'] = array( 'success', __( 'Settings saved.', 'hge-automated-post-campaigns-for-klaviyo' ) );
-    $messages['klaviyo_api_refreshed']  = array( 'success', __( 'Klaviyo API cache cleared. The next render will fetch fresh data.', 'hge-automated-post-campaigns-for-klaviyo' ) );
+    $messages['klaviyo_api_refreshed']  = array( 'success', __( 'Klaviyo lists, segments and templates are being reloaded in the background. Reload this page in about a minute to see the fresh data.', 'hge-automated-post-campaigns-for-klaviyo' ) );
     return $messages;
 } );
 

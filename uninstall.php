@@ -63,6 +63,11 @@ delete_transient( 'hge_klaviyo_nl_warmup_lock' );
 delete_transient( 'hge_klaviyo_nl_warmup_acc' );
 delete_transient( 'hge_klaviyo_nl_warmup_pause' );
 delete_transient( 'hge_klaviyo_nl_admin_active' );
+// Since 3.0.17 — API caches + their persistent "last good" copies.
+foreach ( array( 'hge_klaviyo_nl_api_lists', 'hge_klaviyo_nl_api_segments', 'hge_klaviyo_nl_api_templates' ) as $hge_klaviyo_nl_api_key ) {
+    delete_transient( $hge_klaviyo_nl_api_key );
+    delete_option( $hge_klaviyo_nl_api_key . '_last' );
+}
 
 // 3. Action Scheduler queue (best-effort — AS may not be loaded during uninstall)
 if ( function_exists( 'as_unschedule_all_actions' ) ) {
