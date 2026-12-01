@@ -1,5 +1,5 @@
 === HgE Automated Post Campaigns for Klaviyo ===
-Contributors: hge
+Contributors: hge321
 Tags: klaviyo, campaigns, newsletter, automation, woocommerce
 Requires at least: 6.0
 Tested up to: 7.1
