@@ -449,12 +449,11 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_rules' ) ) {
                 }
             }
 
-            // Per-feed content filters (since 3.0.14 / FcRapid1923-dvs). Taken from
-            // the form when present, otherwise the stored value for this row.
+            // Per-feed content filters (since 3.0.14 / FcRapid1923-dvs). Only from the
+            // submitted rule (same as 3.0.16): matching stored filters by row position
+            // would move them onto the wrong rule after a rule is deleted.
             $feed_filters = hge_klaviyo_nl_sanitize_feed_filters(
-                isset( $raw['feed_filters'] ) && is_array( $raw['feed_filters'] )
-                    ? $raw['feed_filters']
-                    : ( isset( $prior['feed_filters'] ) && is_array( $prior['feed_filters'] ) ? $prior['feed_filters'] : array() )
+                isset( $raw['feed_filters'] ) && is_array( $raw['feed_filters'] ) ? $raw['feed_filters'] : array()
             );
 
             $rule = array(
