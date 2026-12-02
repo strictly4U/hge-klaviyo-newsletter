@@ -117,7 +117,7 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
         if ( hge_klaviyo_nl_queue_has( $hook, $args ) ) {
             return;
         }
-        hge_klaviyo_nl_queue_async( $hook, $args );
+        hge_klaviyo_nl_queue_async( $hook, $args, 30 ); // WP-Cron: 30 s after the save, as before 3.0.17
     }
 }
 
@@ -634,7 +634,8 @@ if ( ! function_exists( 'hge_klaviyo_render_newsletter_html' ) ) {
 
         $vml_button = '<!--[if mso]>'
             . '<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="' . $url_safe . '" style="height:48px;v-text-anchor:middle;width:' . $vml_width . 'px;" arcsize="13%" stroke="f" fillcolor="' . $btn_bg . '">'
-            . '<w:anchorlock/><center style="color:' . $btn_fg . ';font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;">' . $btn_text . '</center>'
+            // Outlook copy without diacritics (as before 3.0.17: "Citeste articolul").
+            . '<w:anchorlock/><center style="color:' . $btn_fg . ';font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;">' . esc_html( remove_accents( $look['button_text'] ) ) . '</center>'
             . '</v:roundrect>'
             . '<![endif]-->';
         $html_button = '<!--[if !mso]><!-- --><a href="' . $url_safe . '" target="_blank" style="display:inline-block;background:' . $btn_bg . ';color:' . $btn_fg . ' !important;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:6px;font-size:16px;font-family:Arial,Helvetica,sans-serif;mso-hide:all;">' . $btn_text . '</a><!--<![endif]-->';

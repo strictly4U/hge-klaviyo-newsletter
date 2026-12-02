@@ -40,17 +40,19 @@ if ( ! function_exists( 'hge_klaviyo_nl_queue_async' ) ) {
     /**
      * Run $hook with $args in the background as soon as possible.
      *
+     * Action Scheduler runs async actions after the current request ends. A
+     * WP-Cron event can be picked up by a parallel request at once, so the
+     * WP-Cron fallback waits $cron_delay seconds (the dispatch passes 30, so
+     * the post save — tags, featured image — finishes first). WP-Cron itself
+     * starts the event on a later page load; no explicit spawn.
+     *
      * @return bool Whether a job was queued.
      */
-    function hge_klaviyo_nl_queue_async( $hook, array $args = array() ) {
+    function hge_klaviyo_nl_queue_async( $hook, array $args = array(), $cron_delay = 0 ) {
         if ( hge_klaviyo_nl_uses_action_scheduler() ) {
             return (bool) as_enqueue_async_action( $hook, $args, HGE_KLAVIYO_NL_AS_GROUP );
         }
-        $ok = wp_schedule_single_event( time(), $hook, $args );
-        if ( $ok && function_exists( 'spawn_cron' ) && ! ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) ) {
-            spawn_cron();
-        }
-        return true === $ok;
+        return true === wp_schedule_single_event( time() + max( 0, (int) $cron_delay ), $hook, $args );
     }
 }
 

@@ -74,7 +74,7 @@ With Action Scheduler, yes: it runs through its own loopback queue runner. Witho
 
 = Can I change how the email looks? =
 
-Yes. Settings → General settings → **Email appearance** sets the button text, the button and button text colours, and the footer text shown before the unsubscribe link. Leave the fields empty for the defaults ("Read the article", red button, the site name in the footer). For a completely different layout, use your own Klaviyo template through the Pro add-on; developers can also adjust the built-in look through the `hge_klaviyo_nl_email_look` filter.
+Yes. Settings → General settings → **Email appearance** sets the button text, the button and button text colours, and the footer text shown before the unsubscribe link. The defaults are "Read the article" (empty text field), a red button (`#c8102e`) with white text, and the site name in the footer (empty footer field). For a completely different layout, use your own Klaviyo template through the Pro add-on; developers can also adjust the built-in look through the `hge_klaviyo_nl_email_look` filter.
 
 = Can I preview a campaign before it is sent? =
 
