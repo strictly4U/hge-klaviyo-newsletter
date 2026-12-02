@@ -18,6 +18,16 @@ WordPress.org-ready release (guideline 5: no license-locked code in the free plu
 - Klaviyo templates are refreshed at most once a day: 24h cache (`HGE_KLAVIYO_NL_API_TEMPLATES_CACHE_TTL`), the admin always reads the stored copy, the 22-min renewal chain skips templates until that cache expires, "Reload from Klaviyo" refreshes them on demand; the time of the last successful update is stored in `hge_klaviyo_nl_api_templates_last_at`. No cron.
 - The settings page no longer loads Klaviyo templates; the warmup chain fetches templates only when `hge_klaviyo_nl_warmup_templates` returns true, with a 25 s timeout and 2 pages per queue action (Klaviyo's templates endpoint takes ~9 s per page; lists/segments ~250 ms — measured on dev1).
 
+### Added
+- WooCommerce is optional (`Requires Plugins: woocommerce` removed, no activation check). Background jobs go through `includes/scheduler.php`: Action Scheduler when loaded (WooCommerce or another plugin ships it), WP-Cron single events otherwise. Deactivation and uninstall clear both queues. The Status tab shows the queue in use.
+- Settings → Email appearance: button text, button colour, button text colour, footer text of the built-in HTML email. Defaults keep the previous look ("Citește articolul" on `#c8102e` on Romanian sites, "Read the article" elsewhere; site name in the footer). `<html lang>` follows the site language.
+- Filter `hge_klaviyo_nl_email_look`.
+
+### Fixed
+- The post meta box never showed "Queued": it looked for a dispatch with args `(post_id)`, while dispatch jobs carry `(post_id, tag_slug)`.
+- The `hge_klaviyo_email_footer_brand` filter received an undefined `$post`; the built-in template now gets the post (new optional 5th parameter of `hge_klaviyo_render_newsletter_html()`).
+- `.pot` / `ro_RO.po` regenerated (strings of the removed plan system dropped).
+
 ### Added (extension points)
 - Filters: `hge_klaviyo_nl_default_rule`, `hge_klaviyo_nl_sanitize_rule`, `hge_klaviyo_nl_max_rules`, `hge_klaviyo_nl_defer_dispatch`, `hge_klaviyo_nl_campaign_template`, `hge_klaviyo_nl_post_excerpt`, `hge_klaviyo_nl_post_image`, `hge_klaviyo_nl_dispatch_retry`, `hge_klaviyo_nl_warmup_templates`, `hge_klaviyo_use_web_feed`.
 - Actions: `hge_klaviyo_nl_dispatch_event` (scheduled / sent / failed), `hge_klaviyo_settings_rows`, `hge_klaviyo_settings_api_status`, `hge_klaviyo_rule_card_rows`, `hge_klaviyo_rule_card_tag_help`, `hge_klaviyo_meta_box_after`.

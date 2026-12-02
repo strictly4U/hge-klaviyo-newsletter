@@ -68,12 +68,11 @@ if ( ! function_exists( 'hge_klaviyo_render_meta_box' ) ) {
 
         $config_ok = function_exists( 'hge_klaviyo_nl_settings_complete' ) && hge_klaviyo_nl_settings_complete();
 
-        $as_loaded = function_exists( 'as_enqueue_async_action' );
+        $as_loaded = function_exists( 'hge_klaviyo_nl_queue_has' );
 
-        $scheduled = false;
-        if ( function_exists( 'as_has_scheduled_action' ) ) {
-            $scheduled = as_has_scheduled_action( HGE_KLAVIYO_NL_HOOK, array( (int) $post->ID ), 'hge-klaviyo' );
-        }
+        // Pending dispatch for this post (args = post id + rule tag slug, so match any args
+        // and filter by post id; WP-Cron fallback since 3.0.17 when Action Scheduler is absent).
+        $scheduled = $as_loaded && hge_klaviyo_nl_post_has_pending_dispatch( (int) $post->ID );
 
         echo '<p style="margin-top:0;"><strong>' . esc_html__( 'Status: ', 'hge-automated-post-campaigns-for-klaviyo' ) . '</strong>';
         if ( 'yes' === $sent ) {
@@ -85,7 +84,7 @@ if ( ! function_exists( 'hge_klaviyo_render_meta_box' ) ) {
                 echo '<p style="font-size:12px;margin:4px 0;">' . esc_html__( 'At:', 'hge-automated-post-campaigns-for-klaviyo' ) . ' ' . esc_html( $sent_at ) . '</p>';
             }
         } elseif ( $scheduled ) {
-            echo '<span style="color:#c45500;">' . esc_html__( 'Queued (Action Scheduler)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span></p>';
+            echo '<span style="color:#c45500;">' . esc_html__( 'Queued', 'hge-automated-post-campaigns-for-klaviyo' ) . ' (' . esc_html( hge_klaviyo_nl_queue_backend_label() ) . ')' . '</span></p>';
         } else {
             echo '<span>' . esc_html__( 'Not sent', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span></p>';
         }
@@ -105,8 +104,7 @@ if ( ! function_exists( 'hge_klaviyo_render_meta_box' ) ) {
                     '<a href="' . esc_url( admin_url( 'tools.php?page=hge-klaviyo-newsletter&tab=settings' ) ) . '">' . esc_html__( 'Settings', 'hge-automated-post-campaigns-for-klaviyo' ) . '</a>'
                 )
             ) . ')</em>' ) . '</li>';
-        echo '<li>' . ( $as_loaded ? '✓' : '✗' ) . ' Action Scheduler'
-            . ( $as_loaded ? '' : ' <em>(' . esc_html__( 'not loaded', 'hge-automated-post-campaigns-for-klaviyo' ) . ')</em>' ) . '</li>';
+        echo '<li>' . ( $as_loaded ? '✓ ' . esc_html( hge_klaviyo_nl_queue_backend_label() ) : '✗ ' . esc_html__( 'Background queue not loaded', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</li>';
         if ( $lock ) {
             echo '<li>⚠ ' . esc_html__( 'Active lock since:', 'hge-automated-post-campaigns-for-klaviyo' ) . ' ' . esc_html( gmdate( 'Y-m-d H:i:s', (int) $lock ) ) . ' UTC</li>';
         }
@@ -362,7 +360,7 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
 
         $settings  = function_exists( 'hge_klaviyo_nl_get_settings' ) ? hge_klaviyo_nl_get_settings() : array();
         $config_ok = function_exists( 'hge_klaviyo_nl_settings_complete' ) && hge_klaviyo_nl_settings_complete();
-        $as_loaded = function_exists( 'as_enqueue_async_action' );
+        $as_loaded = function_exists( 'hge_klaviyo_nl_queue_backend_label' );
         $rules     = is_array( $settings['tag_rules'] ?? null ) ? $settings['tag_rules'] : array();
 
         echo '<table class="widefat striped" style="max-width:720px;"><tbody>';
@@ -389,10 +387,12 @@ if ( ! function_exists( 'hge_klaviyo_render_tools_page' ) ) {
                     )
                 ) . '</span>'
         );
-        printf( '<tr><td>Action Scheduler</td><td>%s</td></tr>',
+        printf( '<tr><td>%s</td><td>%s</td></tr>',
+            esc_html__( 'Background queue', 'hge-automated-post-campaigns-for-klaviyo' ),
             $as_loaded
-                ? '<span style="color:#1e8e3e;">✓ ' . esc_html__( 'loaded', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span>'
-                : '<span style="color:#c00;">✗ ' . esc_html__( 'not loaded (check WooCommerce)', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span>'
+                ? '<span style="color:#1e8e3e;">✓ ' . esc_html( hge_klaviyo_nl_queue_backend_label() ) . '</span>'
+                    . ( hge_klaviyo_nl_uses_action_scheduler() ? '' : ' — ' . esc_html__( 'Action Scheduler not found (it ships with WooCommerce); WP-Cron is used instead. WP-Cron runs on site visits, or on a server cron job when DISABLE_WP_CRON is set.', 'hge-automated-post-campaigns-for-klaviyo' ) )
+                : '<span style="color:#c00;">✗ ' . esc_html__( 'not loaded', 'hge-automated-post-campaigns-for-klaviyo' ) . '</span>'
         );
 
         // Background warmup status (since 3.0.16 / FcRapid1923-sbg)
@@ -810,6 +810,11 @@ if ( ! function_exists( 'hge_klaviyo_handle_save_settings' ) ) {
             'utm_medium'              => isset( $input['utm_medium'] ) ? (string) $input['utm_medium'] : 'email',
             'utm_campaign_use_slug'   => ! empty( $input['utm_campaign_use_slug'] ),
             'utm_content_use_post_id' => ! empty( $input['utm_content_use_post_id'] ),
+            // Built-in email template look (since 3.0.17).
+            'email_button_text'       => isset( $input['email_button_text'] ) ? (string) $input['email_button_text'] : '',
+            'email_button_color'      => isset( $input['email_button_color'] ) ? (string) $input['email_button_color'] : '',
+            'email_button_text_color' => isset( $input['email_button_text_color'] ) ? (string) $input['email_button_text_color'] : '',
+            'email_footer_text'       => isset( $input['email_footer_text'] ) ? (string) $input['email_footer_text'] : '',
             // tag_rules: wholesale-replaced by hge_klaviyo_nl_update_settings()
             // when present (see settings.php). Reindexed so removed cards leave
             // no gaps; sanitiser enforces hge_klaviyo_nl_max_rules().
@@ -871,13 +876,11 @@ if ( ! function_exists( 'hge_klaviyo_handle_refresh_api_cache' ) ) {
         // Since 3.0.17: refresh in the background right away (the page keeps showing the
         // last good copy meanwhile) instead of a 60s+ synchronous fetch on the redirect.
         // A pending renewal scheduled +22 min out is replaced by an immediate chain.
-        if ( function_exists( 'as_enqueue_async_action' ) && ! get_transient( 'hge_klaviyo_nl_warmup_lock' )
+        if ( function_exists( 'hge_klaviyo_nl_queue_async' ) && ! get_transient( 'hge_klaviyo_nl_warmup_lock' )
             && function_exists( 'hge_klaviyo_nl_api_cache_stale' ) && false !== hge_klaviyo_nl_api_cache_stale( 'hge_klaviyo_nl_api_lists' ) ) {
-            if ( function_exists( 'as_unschedule_all_actions' ) ) {
-                as_unschedule_all_actions( HGE_KLAVIYO_NL_WARMUP_HOOK, array(), 'hge-klaviyo' );
-            }
+            hge_klaviyo_nl_queue_clear( HGE_KLAVIYO_NL_WARMUP_HOOK );
             delete_transient( 'hge_klaviyo_nl_warmup_pause' );
-            as_enqueue_async_action( HGE_KLAVIYO_NL_WARMUP_HOOK, array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) ), 'hge-klaviyo' );
+            hge_klaviyo_nl_queue_async( HGE_KLAVIYO_NL_WARMUP_HOOK, array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) ) );
         }
         wp_safe_redirect( add_query_arg( 'klaviyo_msg', 'klaviyo_api_refreshed', admin_url( 'tools.php?page=hge-klaviyo-newsletter&tab=settings' ) ) );
         exit;
@@ -1032,6 +1035,23 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
         echo '<p class="description">' . esc_html__( 'Applied to the article link in the built-in HTML newsletter. Klaviyo campaign id is not yet known when the link is built, so the non-slug campaign option uses a stable per-post token.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         echo '</td></tr>';
 
+        // Built-in email template look (since 3.0.17).
+        $btn_text   = isset( $s['email_button_text'] ) ? (string) $s['email_button_text'] : '';
+        $btn_color  = ! empty( $s['email_button_color'] ) ? (string) $s['email_button_color'] : HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR;
+        $btn_tcolor = ! empty( $s['email_button_text_color'] ) ? (string) $s['email_button_text_color'] : HGE_KLAVIYO_NL_DEFAULT_BUTTON_TEXT_COLOR;
+        $footer_txt = isset( $s['email_footer_text'] ) ? (string) $s['email_footer_text'] : '';
+        echo '<tr><th scope="row">' . esc_html__( 'Email appearance', 'hge-automated-post-campaigns-for-klaviyo' ) . '</th><td>';
+        echo '<p style="margin:0 0 6px;"><label for="hge_klaviyo_btn_text" style="display:inline-block;min-width:160px;">' . esc_html__( 'Button text', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label> '
+            . '<input type="text" id="hge_klaviyo_btn_text" name="hge_klaviyo[email_button_text]" value="' . esc_attr( $btn_text ) . '" class="regular-text" maxlength="60" placeholder="' . esc_attr( hge_klaviyo_nl_default_button_text() ) . '" /></p>';
+        echo '<p style="margin:0 0 6px;"><label for="hge_klaviyo_btn_color" style="display:inline-block;min-width:160px;">' . esc_html__( 'Button colour', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label> '
+            . '<input type="color" id="hge_klaviyo_btn_color" name="hge_klaviyo[email_button_color]" value="' . esc_attr( $btn_color ) . '" /> <code>' . esc_html( HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR ) . '</code> ' . esc_html__( 'default', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
+        echo '<p style="margin:0 0 6px;"><label for="hge_klaviyo_btn_tcolor" style="display:inline-block;min-width:160px;">' . esc_html__( 'Button text colour', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label> '
+            . '<input type="color" id="hge_klaviyo_btn_tcolor" name="hge_klaviyo[email_button_text_color]" value="' . esc_attr( $btn_tcolor ) . '" /> <code>' . esc_html( HGE_KLAVIYO_NL_DEFAULT_BUTTON_TEXT_COLOR ) . '</code> ' . esc_html__( 'default', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
+        echo '<p style="margin:0 0 6px;"><label for="hge_klaviyo_footer" style="display:inline-block;min-width:160px;">' . esc_html__( 'Footer text', 'hge-automated-post-campaigns-for-klaviyo' ) . '</label> '
+            . '<input type="text" id="hge_klaviyo_footer" name="hge_klaviyo[email_footer_text]" value="' . esc_attr( $footer_txt ) . '" class="regular-text" maxlength="200" placeholder="' . esc_attr( wp_strip_all_tags( (string) get_bloginfo( 'name' ) ) ) . '" /></p>';
+        echo '<p class="description">' . esc_html__( 'Used by the built-in HTML email (not by a Klaviyo template). Empty button text uses the default; empty footer text uses the site name. The unsubscribe link is always added after the footer text.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
+        echo '</td></tr>';
+
         /**
          * Extra rows in the General settings table (since 3.0.17).
          *
@@ -1042,7 +1062,7 @@ if ( ! function_exists( 'hge_klaviyo_render_settings_tab' ) ) {
 
         // Debug mode
         echo '<tr><th scope="row">' . esc_html__( 'Debug mode', 'hge-automated-post-campaigns-for-klaviyo' ) . '</th><td>';
-        echo '<label><input type="checkbox" name="hge_klaviyo[debug_mode]" value="1" ' . checked( ! empty( $s['debug_mode'] ), true, false ) . '> ' . wp_kses_post( __( 'Enable the <strong>Status</strong> tab, show internal credentials (Feed token, extension webhook secrets) in the admin UI, and write detailed entries to <strong>WooCommerce → Status → Logs</strong> (source <code>hge-klaviyo</code>).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</label>';
+        echo '<label><input type="checkbox" name="hge_klaviyo[debug_mode]" value="1" ' . checked( ! empty( $s['debug_mode'] ), true, false ) . '> ' . wp_kses_post( __( 'Enable the <strong>Status</strong> tab, show internal credentials (Feed token, extension webhook secrets) in the admin UI, and write detailed entries to <strong>WooCommerce → Status → Logs</strong> (source <code>hge-klaviyo</code>; the PHP error log when WooCommerce is not active).', 'hge-automated-post-campaigns-for-klaviyo' ) ) . '</label>';
         echo '<p class="description">' . esc_html__( 'Leave off in production. Turn on when you need to inspect the webhook / dispatch / API response flow, copy the auto-generated Feed token / webhook secret into an external system, or trace a delivery issue end-to-end. ERROR and WARNING entries are always written regardless of this setting.', 'hge-automated-post-campaigns-for-klaviyo' ) . '</p>';
         echo '</td></tr>';
 

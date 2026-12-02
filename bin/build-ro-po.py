@@ -302,6 +302,22 @@ TRANSLATIONS = {
     "Test": "Test",
     "Publish a post with this rule's trigger tag. Within ~30 seconds you should see a draft campaign in Klaviyo with the template assigned + a send-job launched. Use <em>Send test</em> from Klaviyo first if you want to preview without dispatching to the audience.":
         "Publică un articol cu tag-ul declanșator al regulii. În ~30 secunde ar trebui să vezi un draft de campanie în Klaviyo cu template-ul atașat + un send-job lansat. Folosește <em>Send test</em> din Klaviyo prima dată dacă vrei preview fără a trimite la audiență.",
+    # 3.0.17 — WooCommerce optional + email appearance
+    "Read the article": "Citește articolul",
+    "Email appearance": "Aspectul emailului",
+    "Button text": "Textul butonului",
+    "Button colour": "Culoarea butonului",
+    "Button text colour": "Culoarea textului din buton",
+    "Footer text": "Textul din subsol",
+    "default": "implicit",
+    "Used by the built-in HTML email (not by a Klaviyo template). Empty button text uses the default; empty footer text uses the site name. The unsubscribe link is always added after the footer text.":
+        "Se aplică emailului HTML inclus (nu unui template Klaviyo). Textul gol al butonului folosește valoarea implicită; textul gol din subsol folosește numele site-ului. Linkul de dezabonare se adaugă mereu după textul din subsol.",
+    "Queued": "În coadă",
+    "Background queue": "Coada de fundal",
+    "Background queue not loaded": "Coada de fundal nu este încărcată",
+    "Action Scheduler not found (it ships with WooCommerce); WP-Cron is used instead. WP-Cron runs on site visits, or on a server cron job when DISABLE_WP_CRON is set.":
+        "Action Scheduler nu a fost găsit (vine cu WooCommerce); se folosește WP-Cron. WP-Cron rulează la vizitele pe site sau printr-un cron job pe server când DISABLE_WP_CRON este setat.",
+    "not loaded": "neîncărcat",
 }
 
 # Plural forms: msgid → (msgstr[0], msgstr[1])

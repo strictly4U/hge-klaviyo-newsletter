@@ -95,11 +95,10 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
             $plan = hge_klaviyo_nl_compute_send_time_for_slug( $rule['tag_slug'] );
             $when = $plan['time'];
 
-            if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( $hook, $args, 'hge-klaviyo' ) ) {
+            if ( hge_klaviyo_nl_queue_has( $hook, $args ) ) {
                 return;
             }
-            if ( function_exists( 'as_schedule_single_action' ) ) {
-                as_schedule_single_action( $when, $hook, $args, 'hge-klaviyo' );
+            if ( hge_klaviyo_nl_queue_at( $when, $hook, $args ) ) {
                 hge_klaviyo_nl_set_last_send_for_slug( $rule['tag_slug'], (int) $when );
                 if ( $when > time() + 60 ) {
                     update_post_meta( $post->ID, HGE_KLAVIYO_NL_META_SCHED_FOR, gmdate( DATE_ATOM, $when ) );
@@ -109,27 +108,16 @@ if ( ! function_exists( 'hge_klaviyo_maybe_enqueue' ) ) {
                         'scheduled_for' => (int) $when,
                     ) );
                 }
-                return;
-            }
-            if ( ! wp_next_scheduled( $hook, $args ) ) {
-                wp_schedule_single_event( $when, $hook, $args );
-                hge_klaviyo_nl_set_last_send_for_slug( $rule['tag_slug'], (int) $when );
             }
             return;
         }
 
         // Default mode. Cooldown is enforced by passing a `static` send strategy
-        // to Klaviyo at dispatch time; AS just runs immediately.
-        if ( function_exists( 'as_enqueue_async_action' ) ) {
-            if ( function_exists( 'as_has_scheduled_action' ) && as_has_scheduled_action( $hook, $args, 'hge-klaviyo' ) ) {
-                return;
-            }
-            as_enqueue_async_action( $hook, $args, 'hge-klaviyo' );
+        // to Klaviyo at dispatch time; the queue (Action Scheduler or WP-Cron) runs it now.
+        if ( hge_klaviyo_nl_queue_has( $hook, $args ) ) {
             return;
         }
-        if ( ! wp_next_scheduled( $hook, $args ) ) {
-            wp_schedule_single_event( time() + 30, $hook, $args );
-        }
+        hge_klaviyo_nl_queue_async( $hook, $args );
     }
 }
 
@@ -577,14 +565,54 @@ if ( ! function_exists( 'hge_klaviyo_build_email_body' ) ) {
             return array( 'html' => $html, 'text' => $text );
         }
 
-        $html = hge_klaviyo_render_newsletter_html( $title, $excerpt, $image_url, $url );
+        $html = hge_klaviyo_render_newsletter_html( $title, $excerpt, $image_url, $url, $post );
         $text = $title . "\n\n" . $excerpt . "\n\n" . $url;
         return array( 'html' => $html, 'text' => $text );
     }
 }
 
+if ( ! function_exists( 'hge_klaviyo_nl_default_button_text' ) ) {
+    /**
+     * Default button label: the translation of "Read the article"; on Romanian
+     * sites without a loaded translation, the Romanian label used before 3.0.17.
+     *
+     * @since 3.0.17
+     */
+    function hge_klaviyo_nl_default_button_text() {
+        $text = __( 'Read the article', 'hge-automated-post-campaigns-for-klaviyo' );
+        if ( 'Read the article' === $text && 0 === strpos( (string) determine_locale(), 'ro' ) ) {
+            $text = 'Citește articolul';
+        }
+        return $text;
+    }
+}
+
+if ( ! function_exists( 'hge_klaviyo_nl_email_look' ) ) {
+    /**
+     * Built-in email template look (Settings → Email appearance).
+     *
+     * @since 3.0.17
+     * @return array{button_text:string,button_color:string,button_text_color:string,footer_text:string}
+     */
+    function hge_klaviyo_nl_email_look() {
+        $s    = function_exists( 'hge_klaviyo_nl_get_settings' ) ? hge_klaviyo_nl_get_settings() : array();
+        $look = array(
+            'button_text'       => '' !== trim( (string) ( $s['email_button_text'] ?? '' ) ) ? trim( (string) $s['email_button_text'] ) : hge_klaviyo_nl_default_button_text(),
+            'button_color'      => sanitize_hex_color( (string) ( $s['email_button_color'] ?? '' ) ) ?: HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR,
+            'button_text_color' => sanitize_hex_color( (string) ( $s['email_button_text_color'] ?? '' ) ) ?: HGE_KLAVIYO_NL_DEFAULT_BUTTON_TEXT_COLOR,
+            'footer_text'       => trim( (string) ( $s['email_footer_text'] ?? '' ) ),
+        );
+        /**
+         * Filter the built-in email look.
+         *
+         * @since 3.0.17
+         */
+        return (array) apply_filters( 'hge_klaviyo_nl_email_look', $look ) + $look;
+    }
+}
+
 if ( ! function_exists( 'hge_klaviyo_render_newsletter_html' ) ) {
-    function hge_klaviyo_render_newsletter_html( $title, $excerpt, $image_url, $url ) {
+    function hge_klaviyo_render_newsletter_html( $title, $excerpt, $image_url, $url, $post = null ) {
         $title_safe   = esc_html( $title );
         $excerpt_safe = esc_html( $excerpt );
         $image_safe   = $image_url ? esc_url( $image_url ) : '';
@@ -595,15 +623,24 @@ if ( ! function_exists( 'hge_klaviyo_render_newsletter_html' ) ) {
             $image_block = '<tr><td style="padding:0;mso-line-height-rule:exactly;"><a href="' . $url_safe . '" target="_blank" style="display:block;text-decoration:none;"><img src="' . $image_safe . '" alt="' . $title_safe . '" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic;"/></a></td></tr>';
         }
 
+        // Button text + colours from Settings → Email appearance (since 3.0.17;
+        // before: fixed "Citește articolul" on #c8102e, still the defaults).
+        $look        = hge_klaviyo_nl_email_look();
+        $btn_text    = esc_html( $look['button_text'] );
+        $btn_bg      = esc_attr( $look['button_color'] );
+        $btn_fg      = esc_attr( $look['button_text_color'] );
+        // Outlook (VML) needs a fixed width: ~9px per character + padding, min 220.
+        $vml_width   = max( 220, min( 520, (int) ceil( mb_strlen( $look['button_text'] ) * 9.5 ) + 56 ) );
+
         $vml_button = '<!--[if mso]>'
-            . '<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="' . $url_safe . '" style="height:48px;v-text-anchor:middle;width:220px;" arcsize="13%" stroke="f" fillcolor="#c8102e">'
-            . '<w:anchorlock/><center style="color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;">Citeste articolul</center>'
+            . '<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="' . $url_safe . '" style="height:48px;v-text-anchor:middle;width:' . $vml_width . 'px;" arcsize="13%" stroke="f" fillcolor="' . $btn_bg . '">'
+            . '<w:anchorlock/><center style="color:' . $btn_fg . ';font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;">' . $btn_text . '</center>'
             . '</v:roundrect>'
             . '<![endif]-->';
-        $html_button = '<!--[if !mso]><!-- --><a href="' . $url_safe . '" target="_blank" style="display:inline-block;background:#c8102e;color:#ffffff !important;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:6px;font-size:16px;font-family:Arial,Helvetica,sans-serif;mso-hide:all;">Citește articolul</a><!--<![endif]-->';
+        $html_button = '<!--[if !mso]><!-- --><a href="' . $url_safe . '" target="_blank" style="display:inline-block;background:' . $btn_bg . ';color:' . $btn_fg . ' !important;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:6px;font-size:16px;font-family:Arial,Helvetica,sans-serif;mso-hide:all;">' . $btn_text . '</a><!--<![endif]-->';
 
         $head = '<!doctype html>'
-            . '<html lang="ro" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">'
+            . '<html lang="' . esc_attr( (string) get_bloginfo( 'language' ) ) . '" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">'
             . '<head>'
             . '<meta charset="UTF-8">'
             . '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -637,7 +674,7 @@ if ( ! function_exists( 'hge_klaviyo_render_newsletter_html' ) ) {
          */
         $brand = (string) apply_filters(
             'hge_klaviyo_email_footer_brand',
-            wp_strip_all_tags( (string) get_bloginfo( 'name' ) ),
+            '' !== $look['footer_text'] ? $look['footer_text'] : wp_strip_all_tags( (string) get_bloginfo( 'name' ) ),
             $post
         );
         $brand_safe  = esc_html( $brand );

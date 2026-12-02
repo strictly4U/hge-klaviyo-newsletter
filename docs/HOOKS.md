@@ -127,6 +127,21 @@ The fallback is only used when the post title is empty / unprintable after sanit
 
 ---
 
+### `hge_klaviyo_nl_email_look`
+
+**Type**: filter
+**Source**: `includes/dispatcher.php` — `hge_klaviyo_nl_email_look()`
+**Since**: Free 3.0.17
+
+Receives the look of the built-in HTML email, as set in Settings → Email appearance: `array( 'button_text' => string, 'button_color' => '#rrggbb', 'button_text_color' => '#rrggbb', 'footer_text' => string )`. Empty `footer_text` means the site name. Runs before `hge_klaviyo_email_footer_brand`.
+
+```php
+add_filter( 'hge_klaviyo_nl_email_look', function ( $look ) {
+    $look['button_color'] = '#0a66c2';
+    return $look;
+} );
+```
+
 ### `hge_klaviyo_email_footer_brand`
 
 **Type**: filter

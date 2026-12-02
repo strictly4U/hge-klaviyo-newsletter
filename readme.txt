@@ -1,6 +1,6 @@
 === HgE Automated Post Campaigns for Klaviyo ===
 Contributors: hge321
-Tags: klaviyo, campaigns, newsletter, automation, woocommerce
+Tags: klaviyo, campaigns, newsletter, automation, email marketing
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.0
@@ -16,7 +16,7 @@ Klaviyo® is a registered trademark of Klaviyo Inc. This plugin is an independen
 
 == Description ==
 
-When a WordPress post tagged with a configured slug (default: `newsletter`) is published, the plugin queues an Action Scheduler job that creates a Klaviyo campaign and launches a send-job — fully automatic, no manual steps.
+When a WordPress post tagged with a configured slug (default: `newsletter`) is published, the plugin queues a background job that creates a Klaviyo campaign and launches a send-job — fully automatic, no manual steps.
 
 **Features**
 
@@ -25,9 +25,9 @@ When a WordPress post tagged with a configured slug (default: `newsletter`) is p
 * Optional reply-to override (the from address and from label come from the Klaviyo account default sender — no hardcoding)
 * Cooldown between sends, applied **per rule** (default 12h, configurable, 0 to disable)
 * Configurable UTM tags on the article link
-* Action Scheduler-native dispatching — works with `DISABLE_WP_CRON=true`
-* Built-in HTML email template (Outlook + dark-mode hardened)
-* Idempotent — duplicate-send prevention (sent meta, Action Scheduler dedup, atomic post-meta lock, campaign-id check stored as soon as the campaign exists, dispatch-time re-validation)
+* Background dispatching through Action Scheduler when it is available (it ships with WooCommerce), WP-Cron otherwise — WooCommerce is **not** required
+* Built-in HTML email template (Outlook + dark-mode hardened) with configurable button text, button colours and footer text
+* Idempotent — duplicate-send prevention (sent meta, queue dedup, atomic post-meta lock, campaign-id check stored as soon as the campaign exists, dispatch-time re-validation)
 * ASCII-safe subject (diacritics stripped, max 60 chars by default)
 * Smart Sending OFF for full-list delivery
 * Tools page (Tools → Klaviyo Newsletter) with a Settings tab and an optional Status tab (debug mode)
@@ -42,7 +42,7 @@ When a WordPress post tagged with a configured slug (default: `newsletter`) is p
 
 * WordPress 6.0 or higher
 * PHP 8.0 or higher
-* WooCommerce active (provides Action Scheduler)
+* WooCommerce is optional. When it (or another plugin bundling Action Scheduler) is active, jobs run through Action Scheduler; otherwise through WP-Cron.
 * A Klaviyo account with a Private API key (scopes required: `campaigns:write`, `templates:write`, `lists:read`, `segments:read`)
 
 == Installation ==
@@ -54,6 +54,7 @@ When a WordPress post tagged with a configured slug (default: `newsletter`) is p
    * The **Feed token** (used by the JSON feeds) is generated automatically on the first save.
    * (Optional) **Reply-to** — override the Klaviyo account default reply-to.
    * **Minimum interval between sends** — cooldown in hours (default 12, 0 to disable), applied per rule.
+   * (Optional) **Email appearance** — button text, button colour, button text colour and footer text of the built-in email.
 4. In the **Newsletter rules** section, configure at least one rule:
    * **Trigger tag** — tag slug that triggers this rule (default: `newsletter`).
    * **Recipient list(s)** — Klaviyo lists or segments for the campaign audience.
@@ -63,9 +64,29 @@ When a WordPress post tagged with a configured slug (default: `newsletter`) is p
 
 == Frequently Asked Questions ==
 
+= Do I need WooCommerce? =
+
+No. If Action Scheduler is available (WooCommerce and several other plugins ship it), campaigns are dispatched through it; otherwise the plugin uses WP-Cron. Tools → Klaviyo Newsletter → Status shows which queue is in use.
+
 = Does this work with DISABLE_WP_CRON? =
 
-Yes. Action Scheduler runs through its own loopback HTTP queue runner, independent of wp-cron. WooCommerce ships Action Scheduler.
+With Action Scheduler, yes: it runs through its own loopback queue runner. Without Action Scheduler the plugin uses WP-Cron, so when `DISABLE_WP_CRON` is set your server must call `wp-cron.php` on a schedule (a cron job every 5 minutes is typical) — otherwise campaigns wait until it runs.
+
+= Can I change how the email looks? =
+
+Yes. Settings → General settings → **Email appearance** sets the button text, the button and button text colours, and the footer text shown before the unsubscribe link. Leave the fields empty for the defaults ("Read the article", red button, the site name in the footer). For a completely different layout, use your own Klaviyo template through the Pro add-on; developers can also adjust the built-in look through the `hge_klaviyo_nl_email_look` filter.
+
+= Can I preview a campaign before it is sent? =
+
+The campaign is created and sent in Klaviyo, so you can see every sent campaign (and its email) in Klaviyo → Campaigns. To test, create a rule that sends to a Klaviyo list containing only your own address and publish a post with that rule's tag.
+
+= What happens if I edit a post after it was sent? =
+
+Nothing is sent again. Each post is sent at most once; the meta box on the editor screen shows the campaign id and the send time. Use "Reset status" in the meta box only if you really want the post to be sent again.
+
+= Which post types are supported? =
+
+Standard posts (`post`) with tags. Pages and custom post types are not sent.
 
 = Will publishing many posts at once spam my list? =
 
@@ -73,7 +94,7 @@ No. The cooldown chains sends sequentially: 5 quick publications result in sends
 
 = How do I prevent duplicate sends? =
 
-Several protection layers: post meta `_klaviyo_campaign_sent`, Action Scheduler dedup, atomic post-meta lock, campaign-id check (stored as soon as the campaign exists), re-validation at dispatch.
+Several protection layers: post meta `_klaviyo_campaign_sent`, queue dedup, atomic post-meta lock, campaign-id check (stored as soon as the campaign exists), re-validation at dispatch.
 
 = Where does the from email and from label come from? =
 
@@ -94,6 +115,25 @@ Yes, up to 50 rules. The first rule (in card order) whose tag is on the post is 
 = Why does my admin show a HTTP 401 / 403 / 429 error blob from Klaviyo? =
 
 Raw Klaviyo API errors are translated into short admin notices with action steps. The full raw error is still recorded in `wp-content/debug.log` if `WP_DEBUG_LOG` is on.
+
+= The campaign was not sent. Where do I look? =
+
+1. The meta box on the post shows the status and the last error.
+2. Tools → Klaviyo Newsletter → Status (turn on Debug mode in Settings) shows the configuration, the queue in use and the active rules.
+3. With WooCommerce, detailed entries are in WooCommerce → Status → Logs (source `hge-klaviyo`); without it, in the PHP error log.
+4. Check that the API key has the scopes `campaigns:write`, `templates:write`, `lists:read`, `segments:read`.
+
+= Is there a Pro version? =
+
+An optional add-on adds retries with back-off, a dispatch log, your own Klaviyo templates, per-post overrides and more. Everything described on this page works without it, with no limits on rules or lists.
+
+== Screenshots ==
+
+1. Settings → General settings: Klaviyo API key, reply-to, cooldown, UTM tags and email appearance.
+2. Settings → Newsletter rules: one card per trigger tag with the included and excluded Klaviyo lists or segments.
+3. The meta box on the post editor screen: status, campaign id and "Send now".
+4. The built-in email as received (title, featured image, excerpt, button, footer with unsubscribe link).
+5. Status tab (debug mode): code version, configuration check, queue in use and active rules.
 
 == Privacy ==
 
@@ -120,6 +160,8 @@ Klaviyo privacy notice: https://www.klaviyo.com/legal/privacy-notice
 * Tag-based newsletter rules (up to 50), included and excluded Klaviyo lists or segments per rule (up to 15, the Klaviyo per-campaign limit), per-rule cooldown, configurable UTM tags, built-in HTML email template, secure JSON feeds for Klaviyo Web Feeds.
 * Duplicate-send protection: the Klaviyo campaign id is stored as soon as the campaign exists, so a timeout on the send call can never lead to a second campaign.
 * Fast Settings page: Klaviyo lists and segments are cached and refreshed in the background; "Reload from Klaviyo" refreshes them on demand.
+* WooCommerce is optional: jobs run through Action Scheduler when available, WP-Cron otherwise.
+* Email appearance settings: button text, button colour, button text colour, footer text.
 * Developer hooks for rules, settings, the post meta box and the dispatch (documented in docs/HOOKS.md in the source repository).
 
 = Earlier versions =

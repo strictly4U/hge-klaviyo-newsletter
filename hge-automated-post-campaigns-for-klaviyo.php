@@ -13,8 +13,6 @@
  * Text Domain:       hge-automated-post-campaigns-for-klaviyo
  * Domain Path:       /languages
  *
- * Requires Plugins:  woocommerce
- *
  * @package HgE\KlaviyoNewsletter
  */
 
@@ -37,7 +35,8 @@ if ( ! defined( 'HGE_KLAVIYO_NL_PLUGIN_FILE' ) ) {
  */
 
 /**
- * Declare WooCommerce HPOS compatibility.
+ * Declare WooCommerce HPOS compatibility. WooCommerce is optional (since 3.0.17);
+ * this only runs when it is active.
  */
 add_action( 'before_woocommerce_init', static function () {
     if ( class_exists( '\Automattic\WooCommerce\Utilities\FeaturesUtil' ) ) {
@@ -45,9 +44,12 @@ add_action( 'before_woocommerce_init', static function () {
     }
 } );
 
-// WooCommerce-backed logger (writes to WC → Status → Logs, source `hge-klaviyo`).
+// Logger: WooCommerce → Status → Logs (source `hge-klaviyo`) when WooCommerce is active, PHP error log otherwise.
 // Loaded first so subsequent includes can call HgE_Klaviyo_Logger::* freely.
 require_once HGE_KLAVIYO_NL_PLUGIN_DIR . 'includes/class-hge-klaviyo-logger.php';
+
+// Background queue: Action Scheduler when available, WP-Cron otherwise (since 3.0.17)
+require_once HGE_KLAVIYO_NL_PLUGIN_DIR . 'includes/scheduler.php';
 
 // Core: constants + helpers
 require_once HGE_KLAVIYO_NL_PLUGIN_DIR . 'includes/config.php';
@@ -67,7 +69,7 @@ require_once HGE_KLAVIYO_NL_PLUGIN_DIR . 'includes/feed-endpoints.php';
 // Admin UI: Tools page (Diagnostic + Settings tabs), post meta box, admin-post handlers
 require_once HGE_KLAVIYO_NL_PLUGIN_DIR . 'includes/admin.php';
 
-// Activation / deactivation hooks (WC dependency, flush rewrites, migrate wp-config → DB)
+// Activation / deactivation hooks (flush rewrites, migrate wp-config → DB, clear queued jobs)
 require_once HGE_KLAVIYO_NL_PLUGIN_DIR . 'includes/activation.php';
 register_activation_hook(   __FILE__, 'hge_klaviyo_nl_activate' );
 register_deactivation_hook( __FILE__, 'hge_klaviyo_nl_deactivate' );

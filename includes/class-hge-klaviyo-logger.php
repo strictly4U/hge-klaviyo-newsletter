@@ -5,7 +5,7 @@
  * PSR-3 compatible levels, written to WooCommerce's logger so entries
  * appear in WooCommerce → Status → Logs filtered by source `hge-klaviyo`.
  * Falls back to PHP error_log() when WooCommerce's logger isn't available
- * (defensive — WooCommerce is a hard requirement so this rarely fires).
+ * (WooCommerce is optional since 3.0.17).
  *
  * Log levels (most → least severe):
  * - emergency / alert / critical : always logged
@@ -100,10 +100,8 @@ if ( ! class_exists( 'HgE_Klaviyo_Logger' ) ) {
                 }
             }
 
-            // Defensive fallback — WC is a required plugin, so we should
-            // basically never end up here, but keeping a path means
-            // critical/error messages still surface during plugin
-            // activation before WC's logger is registered.
+            // Without WooCommerce (optional since 3.0.17) entries go to the
+            // PHP error log. log()/debug() stay gated by the debug toggle.
             // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
             error_log( $formatted );
         }

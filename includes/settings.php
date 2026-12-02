@@ -11,6 +11,10 @@
  *     'reply_to_email'      => string|''
  *     'min_interval_hours'  => int     (default: 12) — cooldown duration applied PER RULE
  *     'debug_mode'          => bool    (gates the Status tab visibility)
+ *     'email_button_text'   => string  (built-in template button; '' = translated default)
+ *     'email_button_color'  => string  (#rrggbb, default #c8102e)
+ *     'email_button_text_color' => string (#rrggbb, default #ffffff)
+ *     'email_footer_text'   => string  (footer label before the unsubscribe link; '' = site name)
  *     'tag_rules'           => array<int, array{
  *         tag_slug:          string,   // WordPress tag slug that triggers the rule
  *         included_list_ids: array,    // Klaviyo list / segment IDs
@@ -43,6 +47,11 @@ if ( ! defined( 'HGE_KLAVIYO_NL_OPT_SETTINGS' ) ) {
 }
 if ( ! defined( 'HGE_KLAVIYO_NL_MAX_RULES' ) ) {
     define( 'HGE_KLAVIYO_NL_MAX_RULES', 50 );
+}
+
+if ( ! defined( 'HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR' ) ) {
+    define( 'HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR', '#c8102e' );
+    define( 'HGE_KLAVIYO_NL_DEFAULT_BUTTON_TEXT_COLOR', '#ffffff' );
 }
 
 // Pre-3.0 top-level keys (moved into tag_rules in 3.0.0) — dropped at read time.
@@ -105,6 +114,11 @@ if ( ! function_exists( 'hge_klaviyo_nl_settings_defaults' ) ) {
             // dispatch + its retries keep working. Hosts can force it via the
             // HGE_KLAVIYO_NL_DISABLE_BACKGROUND constant in wp-config.php.
             'disable_background_jobs'  => false,
+            // Built-in email template look (since 3.0.17). Empty text = default.
+            'email_button_text'        => '',
+            'email_button_color'       => HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR,
+            'email_button_text_color'  => HGE_KLAVIYO_NL_DEFAULT_BUTTON_TEXT_COLOR,
+            'email_footer_text'        => '',
             'tag_rules'          => array( $default_rule ),
         ) );
     }
@@ -340,6 +354,19 @@ if ( ! function_exists( 'hge_klaviyo_nl_sanitize_settings' ) ) {
             $out['utm_medium'] = '' !== $v ? $v : 'email';
         }
         $out['utm_campaign_use_slug']   = ! empty( $input['utm_campaign_use_slug'] );
+        // Built-in email template look (since 3.0.17).
+        if ( isset( $input['email_button_text'] ) ) {
+            $out['email_button_text'] = mb_substr( trim( sanitize_text_field( (string) $input['email_button_text'] ) ), 0, 60 );
+        }
+        if ( isset( $input['email_footer_text'] ) ) {
+            $out['email_footer_text'] = mb_substr( trim( sanitize_text_field( (string) $input['email_footer_text'] ) ), 0, 200 );
+        }
+        foreach ( array( 'email_button_color' => HGE_KLAVIYO_NL_DEFAULT_BUTTON_COLOR, 'email_button_text_color' => HGE_KLAVIYO_NL_DEFAULT_BUTTON_TEXT_COLOR ) as $hge_color_key => $hge_color_default ) {
+            if ( isset( $input[ $hge_color_key ] ) ) {
+                $hge_color = sanitize_hex_color( trim( (string) $input[ $hge_color_key ] ) );
+                $out[ $hge_color_key ] = $hge_color ? strtolower( $hge_color ) : $hge_color_default;
+            }
+        }
         $out['utm_content_use_post_id'] = ! empty( $input['utm_content_use_post_id'] );
 
         if ( isset( $input['tag_rules'] ) && is_array( $input['tag_rules'] ) ) {

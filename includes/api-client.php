@@ -62,7 +62,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_api_cache_stale' ) ) {
     function hge_klaviyo_nl_api_cache_stale( $cache_key ) {
         if ( ( function_exists( 'hge_klaviyo_nl_background_disabled' ) && hge_klaviyo_nl_background_disabled() )
             || get_option( 'hge_klaviyo_nl_warmup_selfoff' )
-            || ! function_exists( 'as_enqueue_async_action' ) ) {
+            || ! function_exists( 'hge_klaviyo_nl_queue_async' ) ) {
             return false;
         }
         $last = get_option( $cache_key . '_last', false );
@@ -465,16 +465,16 @@ if ( ! function_exists( 'hge_klaviyo_nl_maybe_enqueue_warmup' ) ) {
         // legacy 25-min recurring action, otherwise it would keep re-scheduling
         // itself (as a no-op) until someone opened the plugin page. The marker
         // is autoloaded, so after migration this branch costs nothing.
-        if ( ! get_option( 'hge_klaviyo_nl_warmup_v2' ) && function_exists( 'as_unschedule_all_actions' ) ) {
-            as_unschedule_all_actions( 'hge_klaviyo_nl_api_cache_warmup', array(), 'hge-klaviyo' );
+        if ( ! get_option( 'hge_klaviyo_nl_warmup_v2' ) && function_exists( 'hge_klaviyo_nl_queue_clear' ) ) {
+            hge_klaviyo_nl_queue_clear( 'hge_klaviyo_nl_api_cache_warmup' );
             update_option( 'hge_klaviyo_nl_warmup_v2', 1, true );
         }
 
         if ( ! isset( $_GET['page'] ) || 'hge-klaviyo-newsletter' !== $_GET['page'] || ! current_user_can( 'manage_options' ) ) {
             return;
         }
-        if ( ! function_exists( 'as_has_scheduled_action' ) || ! function_exists( 'as_enqueue_async_action' ) ) {
-            return; // Action Scheduler not loaded (WC missing — unusual)
+        if ( ! function_exists( 'hge_klaviyo_nl_queue_async' ) ) {
+            return;
         }
 
         // Self-disable re-enable request (from the admin notice). Nonce-gated.
@@ -508,14 +508,13 @@ if ( ! function_exists( 'hge_klaviyo_nl_maybe_enqueue_warmup' ) ) {
         if ( get_transient( 'hge_klaviyo_nl_warmup_lock' ) ) {
             return; // a chain is already running
         }
-        if ( as_has_scheduled_action( HGE_KLAVIYO_NL_WARMUP_HOOK, null, 'hge-klaviyo' ) ) {
+        if ( hge_klaviyo_nl_queue_has( HGE_KLAVIYO_NL_WARMUP_HOOK ) ) {
             return; // a chain is already queued
         }
 
-        as_enqueue_async_action(
+        hge_klaviyo_nl_queue_async(
             HGE_KLAVIYO_NL_WARMUP_HOOK,
-            array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) ),
-            'hge-klaviyo'
+            array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) )
         );
     }
 }
@@ -551,9 +550,7 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_record' ) ) {
 
         if ( $slow_count >= 3 && ! get_option( 'hge_klaviyo_nl_warmup_selfoff' ) ) {
             update_option( 'hge_klaviyo_nl_warmup_selfoff', time(), true );
-            if ( function_exists( 'as_unschedule_all_actions' ) ) {
-                as_unschedule_all_actions( HGE_KLAVIYO_NL_WARMUP_HOOK, array(), 'hge-klaviyo' );
-            }
+            hge_klaviyo_nl_queue_clear( HGE_KLAVIYO_NL_WARMUP_HOOK );
             delete_transient( 'hge_klaviyo_nl_warmup_lock' );
             delete_transient( 'hge_klaviyo_nl_warmup_acc' );
             if ( class_exists( 'HgE_Klaviyo_Logger' ) ) {
@@ -690,13 +687,10 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_step' ) ) {
                 // Page budget spent, endpoint unfinished — persist progress and
                 // hand the cursor to a fresh queue action.
                 set_transient( 'hge_klaviyo_nl_warmup_acc', array( 'what' => $what, 'items' => $items ), 30 * MINUTE_IN_SECONDS );
-                if ( function_exists( 'as_enqueue_async_action' ) ) {
-                    as_enqueue_async_action(
-                        HGE_KLAVIYO_NL_WARMUP_HOOK,
-                        array( array( 'what' => $what, 'cursor' => (string) $next, 'pages' => 0 ) ),
-                        'hge-klaviyo'
-                    );
-                }
+                hge_klaviyo_nl_queue_async(
+                    HGE_KLAVIYO_NL_WARMUP_HOOK,
+                    array( array( 'what' => $what, 'cursor' => (string) $next, 'pages' => 0 ) )
+                );
                 hge_klaviyo_nl_warmup_record( $what, true, ( microtime( true ) - $hge_warmup_t0 ) * 1000 );
                 return;
             }
@@ -710,13 +704,10 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_step' ) ) {
             delete_transient( 'hge_klaviyo_nl_warmup_acc' );
 
             if ( '' !== $spec['next'] ) {
-                if ( function_exists( 'as_enqueue_async_action' ) ) {
-                    as_enqueue_async_action(
-                        HGE_KLAVIYO_NL_WARMUP_HOOK,
-                        array( array( 'what' => $spec['next'], 'cursor' => '', 'pages' => 0 ) ),
-                        'hge-klaviyo'
-                    );
-                }
+                hge_klaviyo_nl_queue_async(
+                    HGE_KLAVIYO_NL_WARMUP_HOOK,
+                    array( array( 'what' => $spec['next'], 'cursor' => '', 'pages' => 0 ) )
+                );
                 hge_klaviyo_nl_warmup_record( $what, true, ( microtime( true ) - $hge_warmup_t0 ) * 1000 );
                 return;
             }
@@ -736,12 +727,11 @@ if ( ! function_exists( 'hge_klaviyo_nl_warmup_step' ) ) {
             if ( get_option( 'hge_klaviyo_nl_warmup_selfoff' ) ) {
                 return; // the record above may have just self-disabled us — do not renew
             }
-            if ( get_transient( 'hge_klaviyo_nl_admin_active' ) && function_exists( 'as_schedule_single_action' ) ) {
-                as_schedule_single_action(
+            if ( get_transient( 'hge_klaviyo_nl_admin_active' ) ) {
+                hge_klaviyo_nl_queue_at(
                     time() + 22 * MINUTE_IN_SECONDS,
                     HGE_KLAVIYO_NL_WARMUP_HOOK,
-                    array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) ),
-                    'hge-klaviyo'
+                    array( array( 'what' => 'lists', 'cursor' => '', 'pages' => 0 ) )
                 );
             }
         } catch ( \Throwable $e ) {
@@ -781,9 +771,9 @@ add_action(
     static function ( $old_value, $new_value ) {
         $was = is_array( $old_value ) ? ! empty( $old_value['disable_background_jobs'] ) : false;
         $now = is_array( $new_value ) ? ! empty( $new_value['disable_background_jobs'] ) : false;
-        if ( $now && ! $was && function_exists( 'as_unschedule_all_actions' ) ) {
-            as_unschedule_all_actions( HGE_KLAVIYO_NL_WARMUP_HOOK, array(), 'hge-klaviyo' );
-            as_unschedule_all_actions( 'hge_klaviyo_nl_api_cache_warmup', array(), 'hge-klaviyo' );
+        if ( $now && ! $was && function_exists( 'hge_klaviyo_nl_queue_clear' ) ) {
+            hge_klaviyo_nl_queue_clear( HGE_KLAVIYO_NL_WARMUP_HOOK );
+            hge_klaviyo_nl_queue_clear( 'hge_klaviyo_nl_api_cache_warmup' );
             delete_transient( 'hge_klaviyo_nl_warmup_lock' );
             delete_transient( 'hge_klaviyo_nl_warmup_acc' );
         }

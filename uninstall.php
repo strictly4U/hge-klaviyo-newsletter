@@ -71,11 +71,13 @@ foreach ( array( 'hge_klaviyo_nl_api_lists', 'hge_klaviyo_nl_api_segments', 'hge
     delete_option( $hge_klaviyo_nl_api_key . '_last_at' );
 }
 
-// 3. Action Scheduler queue (best-effort — AS may not be loaded during uninstall)
-if ( function_exists( 'as_unschedule_all_actions' ) ) {
-    as_unschedule_all_actions( 'hge_klaviyo_dispatch_newsletter', array(), 'hge-klaviyo' );
-    as_unschedule_all_actions( 'hge_klaviyo_nl_api_cache_warmup', array(), 'hge-klaviyo' ); // legacy 3.0.6 recurring
-    as_unschedule_all_actions( 'hge_klaviyo_nl_warmup_step', array(), 'hge-klaviyo' );      // 3.0.16 chained steps
+// 3. Queued jobs — Action Scheduler (best-effort, may not be loaded during uninstall)
+//    and the WP-Cron fallback used since 3.0.17 when Action Scheduler is absent.
+foreach ( array( 'hge_klaviyo_dispatch_newsletter', 'hge_klaviyo_nl_api_cache_warmup', 'hge_klaviyo_nl_warmup_step' ) as $hge_klaviyo_nl_hook ) {
+    if ( function_exists( 'as_unschedule_all_actions' ) ) {
+        as_unschedule_all_actions( $hge_klaviyo_nl_hook, array(), 'hge-klaviyo' );
+    }
+    wp_unschedule_hook( $hge_klaviyo_nl_hook );
 }
 
 // 4. Post meta — direct DB delete to bypass per-post overhead

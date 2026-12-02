@@ -3,7 +3,8 @@
  * Plugin activation / dependency check.
  *
  * On activation:
- *   1. Ensures WooCommerce is active (Action Scheduler dependency).
+ *   1. (since 3.0.17) WooCommerce is optional: Action Scheduler is used when
+ *      present, WP-Cron otherwise (see includes/scheduler.php).
  *   2. Flushes rewrite rules so /feed/klaviyo.json and /feed/klaviyo-current.json work without manual Settings → Permalinks → Save.
  *   3. Schedules an admin notice if any required wp-config constants are missing.
  *
@@ -16,25 +17,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 if ( ! function_exists( 'hge_klaviyo_nl_activate' ) ) {
     function hge_klaviyo_nl_activate() {
-        // 1. Hard requirement: WooCommerce active (provides Action Scheduler)
-        if ( ! class_exists( 'WooCommerce' ) ) {
-            deactivate_plugins( plugin_basename( HGE_KLAVIYO_NL_PLUGIN_FILE ) );
-            wp_die(
-                wp_kses_post(
-                    sprintf(
-                        /* translators: %s is the link back to the Plugins screen */
-                        __( 'HgE Klaviyo Newsletter requires <strong>WooCommerce</strong> to be active (it provides Action Scheduler).<br>%s', 'hge-automated-post-campaigns-for-klaviyo' ),
-                        '<a href="' . esc_url( admin_url( 'plugins.php' ) ) . '">&larr; ' . esc_html__( 'Back to Plugins', 'hge-automated-post-campaigns-for-klaviyo' ) . '</a>'
-                    )
-                ),
-                esc_html__( 'Plugin dependency missing', 'hge-automated-post-campaigns-for-klaviyo' ),
-                array( 'back_link' => true )
-            );
-        }
-
-        // 2. Soft warning: Action Scheduler should be loadable. Most setups load it via WC.
-        //    We don't deactivate on this — WC may load AS later than activation. The Tools
-        //    page will display a clear status if AS is unreachable at runtime.
+        // 1-2. No dependency check since 3.0.17: WooCommerce is optional. Background
+        //      jobs use Action Scheduler when a plugin ships it, WP-Cron otherwise
+        //      (includes/scheduler.php). The Status tab shows which one is in use.
 
         // 3. Flush rewrite rules so feed URLs are routable immediately
         if ( function_exists( 'hge_klaviyo_register_feed_rewrites' ) ) {
@@ -74,13 +59,11 @@ if ( ! function_exists( 'hge_klaviyo_nl_deactivate' ) ) {
         }
 
         // Best-effort cancel of any pending Action Scheduler jobs in the plugin's group.
-        if ( function_exists( 'as_unschedule_all_actions' ) ) {
-            as_unschedule_all_actions( HGE_KLAVIYO_NL_HOOK, array(), 'hge-klaviyo' );
-            // Since 3.0.6 — also unschedule the recurring API cache warmup so
-            // a deactivated plugin stops hitting Klaviyo every 25 min.
-            as_unschedule_all_actions( 'hge_klaviyo_nl_api_cache_warmup', array(), 'hge-klaviyo' );
-            // Since 3.0.16 — the chained warmup steps replace the recurring job.
-            as_unschedule_all_actions( 'hge_klaviyo_nl_warmup_step', array(), 'hge-klaviyo' );
+        // Both back-ends (Action Scheduler and WP-Cron) are cleared.
+        if ( function_exists( 'hge_klaviyo_nl_queue_clear' ) ) {
+            hge_klaviyo_nl_queue_clear( HGE_KLAVIYO_NL_HOOK );
+            hge_klaviyo_nl_queue_clear( 'hge_klaviyo_nl_api_cache_warmup' ); // legacy 3.0.6 recurring job
+            hge_klaviyo_nl_queue_clear( 'hge_klaviyo_nl_warmup_step' );      // 3.0.16+ chained steps
         }
 
         // Since 3.0.16 — drop warmup chain state so a re-activation starts clean.
